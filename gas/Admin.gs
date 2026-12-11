@@ -1,8 +1,11 @@
-/** 後台網頁 API：用後台金鑰驗證後，處理狀態總覽、人員搜尋與操作、獎項、流程、前台控制與進階動作。 */
+/** 後台網頁 API：用後台金鑰驗證後，處理狀態總覽（含下一步檢查）、人員搜尋與操作、獎項、流程與前台控制；Sheet 專用的動作一律拒絕。 */
 
 // 控制台分頁 B 欄的列號
 const CON_ROW = { CHECKED: 7, TOTAL: 8, ELIGIBLE: 9, NEXT_PRIZE: 17, ERRORS: 28 };
 const SEARCH_LIMIT = 30;
+// 前台超過這個秒數沒有回報，下一步檢查就提醒可能斷線
+const STAGE_SILENT_SEC = 40;
+const LOCK_CHECK_TTL = 30;
 
 function adminOps_() {
   return {
@@ -48,7 +51,9 @@ function adminStatus_() {
   const drawn = winnerCounts_();
   const nameCount = {};
   prizes.forEach(x => { nameCount[x.name] = (nameCount[x.name] || 0) + 1; });
+  const drawnOf = x => (drawn['s:' + x.sort] || 0) + (nameCount[x.name] === 1 ? (drawn['n:' + x.name] || 0) : 0);
   const undone = prizes.filter(x => x.name && x.status !== '已完成');
+  const leftover = state === STATE.PREP ? leftoverCounts_() : null;
 
   const st = stageValues_();
   const time = v => (v instanceof Date ? v.getTime() : 0);
@@ -56,7 +61,7 @@ function adminStatus_() {
   const checkRows = Math.max(consoleSheet.getLastRow() - 4, 1);
   const checks = consoleSheet.getRange(5, 7, checkRows, 3).getDisplayValues().filter(r => r[0] || r[1]);
 
-  return {
+  const out = {
     ok: true,
     now: Date.now(),
     build: BUILD,
@@ -75,7 +80,7 @@ function adminStatus_() {
     },
     prizes: prizes.map(x => ({
       sort: x.sort, name: x.name, desc: x.desc, qty: x.qty, mode: x.mode, status: x.status,
-      drawn: nameCount[x.name] === 1 ? (drawn[x.name] || 0) : null,
+      drawn: drawnOf(x),
     })),
     nextPrize: String(con[CON_ROW.NEXT_PRIZE - 1] || ''),
     defaultNext: undone.length ? undone[0].name : '',
@@ -91,17 +96,83 @@ function adminStatus_() {
     },
     checks: { title: String(consoleSheet.getRange('G2').getDisplayValue()), rows: checks },
     errors10: num(CON_ROW.ERRORS),
+    leftover: leftover,
   };
+  out.guide = guideOf_(out, undone);
+  return out;
 }
 
-// 各獎項的有效得獎人數（作廢不算）
+// 下一步檢查：items 的 level 是 block（擋下）或 warn（提醒但可以按）；wait 是沒有按鈕、在等別人
+function guideOf_(s, undone) {
+  const g = { action: NEXT_ACTION[s.state], items: [], wait: [], ready: true };
+  const block = (reason, fix) => g.items.push({ level: 'block', reason: reason, fix: fix });
+  const warn = (reason, fix) => g.items.push({ level: 'warn', reason: reason, fix: fix });
+
+  if (s.state === STATE.PREP) {
+    if (!s.deployed) block('還沒完成初始化', '請系統管理者在 Sheet 執行「活動前 › 初始化」');
+    if (s.leftover && (s.leftover.checkins || s.leftover.winners)) {
+      warn(leftoverText_(s.leftover).replace(/。$/, ''),
+        '按「開始報到」時可以選「保留並開始」，或請系統管理者在 Sheet 執行「進階 › 清除資料」後再按一次開始報到');
+    }
+  } else if (s.state === STATE.OPEN) {
+    const pending = PropertiesService.getScriptProperties().getKeys().filter(k => k.indexOf(PENDING) === 0).length;
+    if (pending) g.note = '還有 ' + pending + ' 筆報到正在寫入，截止時會先寫完。';
+  } else if (s.state === STATE.CLOSED) {
+    lockPrecheck_().forEach(x => block(x.item + (x.detail ? '：' + x.detail : ''), lockFix_(x.item)));
+  } else if (s.state === STATE.LOCKED) {
+    g.action = '';
+    const st = s.stage;
+    const silent = st.reported ? Math.round((s.now - st.reported) / 1000) : null;
+    if (s.snapshot.prizeChanged) block('獎項在鎖定後被修改，前台會拒絕抽獎', '按「解除鎖定」後重新鎖定');
+    if (!st.active) g.wait.push({ reason: '前台還沒開啟', fix: '請前台操作員打開前台專屬連結' });
+    else if (silent == null || silent > STAGE_SILENT_SEC) g.wait.push({ reason: '前台 ' + (silent == null ? '一直' : silent + ' 秒') + '沒有回報，可能斷線', fix: '問前台操作員；前台斷線時仍可以抽' });
+    else if (st.page === '主頁') g.wait.push({ reason: '前台在主頁', fix: '等前台操作員依主持人口令開始抽' });
+    else g.wait.push({ reason: '前台在' + (st.page || '其他頁面'), fix: '前台抽出第一位就會自動進入「抽獎中」' });
+  } else if (s.state === STATE.DRAWING) {
+    g.action = '結束活動';
+    if (undone.length) {
+      warn('還有 ' + undone.length + ' 個獎項沒抽完（' + undone.slice(0, 5).map(x => x.name).join('、') + (undone.length > 5 ? ' 等' : '') + '）',
+        '不會擋下，按「結束活動」時會再列一次');
+    }
+    g.undone = undone.map(x => x.sort + ' / ' + x.name);
+  } else if (s.state === STATE.ENDED) {
+    g.action = '';
+    g.note = '得獎名單請到 Sheet 整理與列印。';
+  }
+  g.ready = !g.items.some(x => x.level === 'block');
+  return g;
+}
+
+// 鎖定前會擋下的問題；不寫入任何東西，結果快取 30 秒
+function lockPrecheck_() {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('lockchk');
+  if (hit) return JSON.parse(hit);
+  const issues = runChecks_({ people: true, prizes: true, images: false })
+    .filter(x => x.blocksLock)
+    .map(x => ({ item: x.item, detail: x.detail }));
+  cache.put('lockchk', JSON.stringify(issues), LOCK_CHECK_TTL);
+  return issues;
+}
+
+function lockFix_(item) {
+  if (item === '工號重複') return '到 Sheet「人員」分頁找出這幾列，修正打錯的工號，或把多出來的那一列登錄狀態改成「移除」';
+  if (item === '獎項資料有誤') return '到 Sheet「獎項」分頁修正；數量也可以在下方獎項區塊改';
+  if (item === '獎項分頁沒有任何獎項') return '在下方獎項區塊按「新增獎項」，或到 Sheet「獎項」分頁填寫';
+  if (item.indexOf('獎項總份數超過') === 0) return '在下方獎項區塊減少數量，或幫漏報到的人補報到';
+  return '詳細內容在「資料檢查結果」，請找系統管理者';
+}
+
+// 各獎項的有效得獎人數（作廢不算），依獎項排序計數；舊資料沒有排序時用名稱
 function winnerCounts_() {
   const sh = sheet_(SHEET.WINNERS);
   const last = sh.getLastRow();
   const out = {};
   if (last < 2) return out;
-  sh.getRange(2, 1, last - 1, 7).getValues().forEach(r => {
-    if (r[6] !== '作廢') out[r[1]] = (out[r[1]] || 0) + 1;
+  sh.getRange(2, 1, last - 1, WINNER_HEADERS.length).getValues().forEach(r => {
+    if (r[WC.STATUS - 1] === '作廢') return;
+    const k = r[WC.SORT - 1] === '' ? 'n:' + r[WC.PRIZE - 1] : 's:' + r[WC.SORT - 1];
+    out[k] = (out[k] || 0) + 1;
   });
   return out;
 }
@@ -200,6 +271,7 @@ function adminPerson_(p) {
     }
     SpreadsheetApp.flush();
     markPeopleDirty_();
+    clearLockCheck_();
     log_(names[act], true, Date.now() - t0, id);
   } finally {
     lock.releaseLock();
@@ -247,6 +319,7 @@ function adminAddPerson_(p) {
     ]]);
     SpreadsheetApp.flush();
     markPeopleDirty_();
+    clearLockCheck_();
     log_('現場新增', true, Date.now() - t0, v.id + (v.checkin ? '（同時報到）' : ''));
     const person = personOf_(sh.getRange(row, 1, 1, PEOPLE_HEADERS.length).getDisplayValues()[0], row, PropertiesService.getScriptProperties());
     return {
@@ -286,6 +359,7 @@ function adminPrize_(p) {
     if (prize.qty === qty) return { ok: true, message: '數量沒有變。' };
     sheet_(SHEET.PRIZES).getRange(prize.row, PZ.QTY).setValue(qty);
     SpreadsheetApp.flush();
+    clearLockCheck_();
     log_('修改獎項數量', true, null, prize.name + '：' + prize.qty + ' → ' + qty);
     return { ok: true, message: '「' + prize.name + '」數量改成 ' + qty + ' 份。' };
   } finally {
@@ -313,6 +387,7 @@ function adminAddPrize_(p) {
     const sh = sheet_(SHEET.PRIZES);
     sh.getRange(sh.getLastRow() + 1, 1, 1, PRIZE_HEADERS.length).setValues([[sort, name, desc, qty, '', mode, '']]);
     SpreadsheetApp.flush();
+    clearLockCheck_();
     log_('新增獎項', true, null, name + '（' + qty + ' 份）');
     return { ok: true, message: '已新增「' + name + '」' + qty + ' 份，排序 ' + sort + '。要放獎品照片請到素材資料夾，再到 Sheet 填照片檔名。' };
   } finally {
@@ -334,7 +409,7 @@ function adminNextPrize_(p) {
   return { ok: true, message: name ? '下一個要抽「' + name + '」，前台回主頁時生效。' : '已改回照排序。' };
 }
 
-// ── 流程、前台、進階 ─────────────────────────────────
+// ── 流程、前台 ───────────────────────────────────────
 
 function adminFlow_(p) {
   switch (p.act) {
@@ -343,7 +418,7 @@ function adminFlow_(p) {
     case 'lock': return lockPool_();
     case 'unlock': return unlockPool_();
     case 'end': return endEvent_();
-    case 'sort': return sortWinners_();
+    case 'sort': return sheetOnly_();
     default: return { ok: false, code: 'badAction', message: '未知的動作' };
   }
 }
@@ -354,8 +429,7 @@ function adminStage_(p) {
   return { ok: false, code: 'badAction', message: '未知的動作' };
 }
 
-function adminAdvanced_(p) {
-  if (p.act === 'simulate') return simulateCheckin_();
-  if (p.act === 'clear') return clearDataConfirmed(p.text, !!p.backup);
-  return { ok: false, code: 'badAction', message: '未知的動作' };
+// 模擬全員報到、清除資料只能在 Sheet 選單執行
+function adminAdvanced_() {
+  return sheetOnly_();
 }

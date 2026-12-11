@@ -2,7 +2,7 @@
 
 const API_VERSION = 1;
 // 每次推送新程式就加一，用來判斷部署是不是最新版本
-const BUILD = 14;
+const BUILD = 15;
 
 const SHEET = {
   CONSOLE: '控制台',
@@ -52,7 +52,8 @@ const PRIZE_HEADERS = ['排序', '獎項名稱', '獎項說明', '數量', '照�
 const PZ = { SORT: 1, NAME: 2, DESC: 3, QTY: 4, PHOTO: 5, MODE: 6, STATUS: 7 };
 // 設定分頁裡的圖片檔名欄位 → 前台用途
 const IMAGE_SETTINGS = { home: '圖片_主頁背景', prize: '圖片_獎項頁背景', draw: '圖片_抽獎頁背景', logo: '圖片_Logo' };
-const WINNER_HEADERS = ['時間', '獎項', '名額序號', '單位', '工號', '姓名', '狀態', '備註'];
+const WINNER_HEADERS = ['時間', '獎項排序', '獎項', '名額序號', '單位', '工號', '姓名', '狀態', '備註'];
+const WC = { TIME: 1, SORT: 2, PRIZE: 3, SEQ: 4, UNIT: 5, ID: 6, NAME: 7, STATUS: 8, NOTE: 9 };
 const LOG_HEADERS = ['時間', 'API／動作', '結果', '耗時（毫秒）', '對象', '前台代號', '錯誤訊息', '操作者'];
 
 const SNAPSHOT_HEADERS = ['工號', '單位', '姓名', '顯示名稱'];
@@ -211,6 +212,16 @@ function stateError_(expected, actionName) {
     ok: false, code: 'badState', title: '現在不能「' + actionName + '」',
     message: '目前狀態是「' + state + '」。\n下一步：' + (CALLER.web ? NEXT_ACTION : NEXT_STEP)[state],
   };
+}
+
+// 網頁上不能做的動作（只能在 Sheet 選單執行）
+function sheetOnly_() {
+  return { ok: false, code: 'sheetOnly', title: '只能在 Sheet 做', message: '這個動作只能從 Sheet 的「摸彩系統」選單執行，請找系統管理者。' };
+}
+
+// 人員或獎項有變動時，清掉鎖定前檢查的快取
+function clearLockCheck_() {
+  CacheService.getScriptCache().remove('lockchk');
 }
 
 function include_(file) {

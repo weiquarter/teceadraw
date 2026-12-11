@@ -214,12 +214,15 @@ function applyOps_(ops, prizes, code, state) {
     const i = ids.indexOf(id);
     if (i >= 0) people.getRange(i + 2, PC.PRIZE).setValue(text);
   };
-  const findWinnerRow = (prizeName, seq, id) => {
+  // 用獎項排序＋名額序號＋工號找列；舊資料沒有排序時改比對獎項名稱
+  const findWinnerRow = (prize, seq, id) => {
     const last = winners.getLastRow();
     if (last < 2) return -1;
-    const rows = winners.getRange(2, 1, last - 1, 7).getValues();
+    const rows = winners.getRange(2, 1, last - 1, WINNER_HEADERS.length).getValues();
     for (let i = rows.length - 1; i >= 0; i--) {
-      if (rows[i][1] === prizeName && Number(rows[i][2]) === seq && String(rows[i][4]) === id) return i + 2;
+      const r = rows[i];
+      const samePrize = r[WC.SORT - 1] === '' ? r[WC.PRIZE - 1] === prize.name : String(r[WC.SORT - 1]) === String(prize.sort);
+      if (samePrize && Number(r[WC.SEQ - 1]) === seq && String(r[WC.ID - 1]) === id) return i + 2;
     }
     return -1;
   };
@@ -233,7 +236,7 @@ function applyOps_(ops, prizes, code, state) {
     if (o.t === 'draw') {
       const who = snap[String(o.w)];
       if (!who) { log_('recordDraw', false, null, String(o.w), code, '抽獎池裡沒有這個工號'); return; }
-      winners.appendRow([new Date(Number(o.at) || now.getTime()), prize.name, seq, who[1], String(who[0]), who[2], '有效', o.r ? '補抽' : '']);
+      winners.appendRow([new Date(Number(o.at) || now.getTime()), prize.sort, prize.name, seq, who[1], String(who[0]), who[2], '有效', o.r ? '補抽' : '']);
       setPrizeOfPerson(String(o.w), prize.name);
       if (prize.status !== '進行中' && prize.status !== '已完成') {
         prizeSheet.getRange(prize.row, PZ.STATUS).setValue('進行中');
@@ -241,8 +244,8 @@ function applyOps_(ops, prizes, code, state) {
       }
       firstDraw = true;
     } else if (o.t === 'void' || o.t === 'unvoid') {
-      const row = findWinnerRow(prize.name, seq, String(o.w));
-      if (row > 0) winners.getRange(row, 7).setValue(o.t === 'void' ? '作廢' : '有效');
+      const row = findWinnerRow(prize, seq, String(o.w));
+      if (row > 0) winners.getRange(row, WC.STATUS).setValue(o.t === 'void' ? '作廢' : '有效');
       setPrizeOfPerson(String(o.w), o.t === 'void' ? prize.name + '（作廢）' : prize.name);
     } else if (o.t === 'complete') {
       prizeSheet.getRange(prize.row, PZ.STATUS).setValue('已完成');
