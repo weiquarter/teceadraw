@@ -24,94 +24,122 @@
   </div>
 </header>
 
+<div class="build-warn" id="buildWarn" hidden></div>
 <div class="block" id="block" hidden></div>
 
 <main id="app" hidden>
   <section class="flow card">
     <ol class="steps" id="steps"></ol>
+    <div class="preview" id="previewBar" hidden>
+      <span id="previewText"></span>
+      <button type="button" class="btn sm" id="backToNow">回到目前階段</button>
+    </div>
     <div class="flow-main">
       <div class="flow-text">
-        <div class="now">目前：<b id="stateText">—</b></div>
-        <div class="hint" id="flowHint"></div>
+        <div class="now" id="nowLine">目前：<b id="stateText">—</b></div>
+        <div class="todo"><span class="todo-label">你現在要做什麼</span><p id="todo"></p></div>
+        <details class="more" id="more">
+          <summary>更多說明</summary>
+          <dl id="moreList"></dl>
+        </details>
       </div>
-      <div class="flow-btns" id="flowBtns"></div>
+      <div class="flow-side" id="flowSide">
+        <div class="flow-btns" id="flowBtns"></div>
+        <div class="guide" id="guide"></div>
+      </div>
     </div>
+    <div class="alerts" id="alerts"></div>
   </section>
 
-  <div class="alerts" id="alerts"></div>
-
-  <div class="grid">
-    <section class="card people">
-      <div class="card-head">
-        <h2>人員</h2>
-        <button type="button" class="btn" id="addPerson">＋ 現場新增</button>
-      </div>
-      <form class="search" id="searchForm" autocomplete="off">
-        <input id="q" type="search" placeholder="輸入工號、姓名或單位" spellcheck="false" autocapitalize="characters" aria-label="搜尋人員">
-        <button type="submit" class="btn primary">搜尋</button>
-      </form>
-      <p class="muted small">輸入完整工號按 Enter，會直接幫他補報到。</p>
-      <p class="note" id="peopleNote" hidden></p>
-      <div id="results" class="results"><p class="empty">搜尋後在這裡顯示，可以補報到、取消報到、移除或恢復。</p></div>
+  <div class="secs" id="secs">
+    <section class="card endnote sec-open" id="endNote" hidden>
+      <p>活動已結束，得獎名單請到 Sheet 整理與列印。</p>
     </section>
 
-    <div class="side">
-      <section class="card stats">
-        <h2>報到統計</h2>
+    <details class="card sec" id="sec-people" data-sec="people">
+      <summary><h2>人員</h2><span class="sum-note"></span></summary>
+      <div class="sec-body">
+        <div class="row-btns top-btns">
+          <button type="button" class="btn" id="addPerson">＋ 現場新增</button>
+        </div>
+        <form class="search" id="searchForm" autocomplete="off">
+          <input id="q" type="search" placeholder="輸入工號、姓名或單位" spellcheck="false" autocapitalize="characters" aria-label="搜尋人員">
+          <button type="submit" class="btn primary">搜尋</button>
+        </form>
+        <p class="muted small">輸入完整工號按 Enter，會直接幫他補報到。</p>
+        <p class="note" id="peopleNote" hidden></p>
+        <div id="results" class="results"><p class="empty">搜尋後在這裡顯示，可以補報到、取消報到、移除或恢復。</p></div>
+      </div>
+    </details>
+
+    <details class="card sec" id="sec-stats" data-sec="stats">
+      <summary><h2>報到統計</h2><span class="sum-note"></span></summary>
+      <div class="sec-body">
         <div class="nums">
           <div><span>已報到</span><b id="sChecked">—</b></div>
           <div><span>總人數</span><b id="sTotal">—</b></div>
           <div><span>有抽獎資格且已報到</span><b id="sEligible">—</b></div>
         </div>
-        <div class="snap" id="snap"></div>
-      </section>
+      </div>
+    </details>
 
-      <section class="card prizes">
-        <div class="card-head">
-          <h2>獎項</h2>
+    <details class="card sec" id="sec-next" data-sec="next">
+      <summary><h2>下一個要抽的獎項</h2><span class="sum-note"></span></summary>
+      <div class="sec-body" id="nextHome"></div>
+    </details>
+
+    <details class="card sec" id="sec-prizes" data-sec="prizes">
+      <summary><h2>獎項</h2><span class="sum-note"></span></summary>
+      <div class="sec-body">
+        <div class="row-btns top-btns">
           <button type="button" class="btn" id="addPrize">＋ 新增獎項</button>
         </div>
-        <label class="next">
-          <span>下一個要抽的獎項</span>
-          <select id="nextPrize"></select>
-        </label>
-        <p class="muted small">前台回到主頁時生效。</p>
-        <p class="note" id="prizeNote" hidden></p>
-        <table class="ptable">
-          <thead><tr><th>排序</th><th>獎項</th><th>數量</th><th>抽法</th><th>狀態</th></tr></thead>
-          <tbody id="prizeRows"></tbody>
-        </table>
-      </section>
-
-      <section class="card stagecard">
-        <div class="card-head">
-          <h2>前台監看</h2>
+        <div id="nextBox" class="next-box">
+          <label class="next">
+            <span>下一個要抽的獎項</span>
+            <select id="nextPrize"></select>
+          </label>
+          <p class="muted small">前台回到主頁時生效。</p>
         </div>
+        <p class="note" id="prizeNote" hidden></p>
+        <div class="table-wrap">
+          <table class="ptable">
+            <thead><tr><th>排序</th><th>獎項</th><th>數量</th><th>抽法</th><th>狀態</th></tr></thead>
+            <tbody id="prizeRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+
+    <details class="card sec" id="sec-stage" data-sec="stage">
+      <summary><h2>前台監看</h2><span class="sum-note"></span></summary>
+      <div class="sec-body">
         <dl class="kv" id="stageInfo"></dl>
         <div class="row-btns">
           <button type="button" class="btn" id="forceHome">強制前台回主頁</button>
           <button type="button" class="btn" id="forceSwitch">強制切換前台</button>
         </div>
-      </section>
+      </div>
+    </details>
 
-      <section class="card checks">
-        <div class="card-head">
-          <h2>資料檢查結果</h2>
+    <details class="card sec" id="sec-snap" data-sec="snap">
+      <summary><h2>名單快照</h2><span class="sum-note"></span></summary>
+      <div class="sec-body">
+        <div class="snapnums" id="snap"></div>
+        <p class="muted small">前台按 <b>?</b> 看到的名單版本要跟這裡一樣。</p>
+      </div>
+    </details>
+
+    <details class="card sec" id="sec-checks" data-sec="checks">
+      <summary><h2>資料檢查結果</h2><span class="sum-note"></span></summary>
+      <div class="sec-body">
+        <div class="row-btns top-btns">
           <button type="button" class="btn" id="runCheck">執行資料檢查</button>
         </div>
         <p class="muted small" id="checkTitle"></p>
         <ul class="issues" id="issues"></ul>
-      </section>
-
-      <details class="card adv">
-        <summary>進階（彩排用）</summary>
-        <div class="row-btns">
-          <button type="button" class="btn" id="simulate">模擬全員報到</button>
-          <button type="button" class="btn danger" id="clearData">清除資料</button>
-        </div>
-        <p class="muted small">清除資料會清掉報到時間、得獎名單、前台狀態與名單快照，系統回到「準備中」；人員名單、獎項、設定不會清。</p>
-      </details>
-    </div>
+      </div>
+    </details>
   </div>
 </main>
 

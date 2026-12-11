@@ -65,6 +65,48 @@ function migratePrizeColumns_() {
   return true;
 }
 
+// 得獎名單的格式：工號純文字、時間格式、作廢加刪除線、欄寬
+function formatWinners_(sh) {
+  sh.getRange(2, WC.ID, sh.getMaxRows() - 1, 1).setNumberFormat('@');
+  sh.getRange(2, WC.TIME, sh.getMaxRows() - 1, 1).setNumberFormat('yyyy/mm/dd hh:mm:ss');
+  sh.getRange(2, WC.SORT, sh.getMaxRows() - 1, 1).setNumberFormat('0');
+  const status = columnLetter_(WC.STATUS);
+  sh.setConditionalFormatRules([SpreadsheetApp.newConditionalFormatRule()
+    .whenFormulaSatisfied('=$' + status + '2="作廢"').setStrikethrough(true).setFontColor('#999999')
+    .setRanges([sh.getRange(2, 1, sh.getMaxRows() - 1, WINNER_HEADERS.length)]).build()]);
+  [150, 70, 220, 80, 200, 110, 110, 70, 200].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+}
+
+function columnLetter_(n) {
+  return String.fromCharCode(64 + n);
+}
+
+// 舊版得獎名單沒有「獎項排序」欄：插在獎項前面，依名稱回填排序（名稱重複的留空），再重新套格式
+function migrateWinnerColumns_() {
+  const sh = SpreadsheetApp.getActive().getSheetByName(SHEET.WINNERS);
+  if (!sh || String(sh.getRange(1, 2).getValue()).trim() !== '獎項') return false;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    sh.insertColumnBefore(WC.SORT);
+    sh.getRange(1, WC.SORT).setValue(WINNER_HEADERS[WC.SORT - 1]).setFontWeight('bold').setBackground('#F3E7EA');
+    const last = sh.getLastRow();
+    if (last >= 2) {
+      const sortOf = {};
+      const count = {};
+      readPrizes_().forEach(p => { count[p.name] = (count[p.name] || 0) + 1; sortOf[p.name] = p.sort; });
+      const names = sh.getRange(2, WC.PRIZE, last - 1, 1).getValues();
+      sh.getRange(2, WC.SORT, last - 1, 1).setValues(names.map(r => [count[r[0]] === 1 ? sortOf[r[0]] : '']));
+    }
+    formatWinners_(sh);
+    SpreadsheetApp.flush();
+    log_('得獎名單加上獎項排序欄', true, null, Math.max(last - 1, 0) + ' 筆');
+  } finally {
+    lock.releaseLock();
+  }
+  return true;
+}
+
 // 舊版 Log 分頁沒有「操作者」欄：補上標題
 function migrateLogHeader_() {
   const sh = SpreadsheetApp.getActive().getSheetByName(SHEET.LOG);
@@ -114,14 +156,8 @@ function setupTemplate() {
     [60, 240, 300, 70, 180, 110, 90].forEach((w, i) => sh.setColumnWidth(i + 1, w));
   });
   if (migratePrizeColumns_()) created.push('獎項分頁（加上獎項說明欄）');
-  make(SHEET.WINNERS, WINNER_HEADERS, sh => {
-    sh.getRange('E2:E').setNumberFormat('@');
-    sh.getRange('A2:A').setNumberFormat('yyyy/mm/dd hh:mm:ss');
-    sh.setConditionalFormatRules([SpreadsheetApp.newConditionalFormatRule()
-      .whenFormulaSatisfied('=$G2="作廢"').setStrikethrough(true).setFontColor('#999999')
-      .setRanges([sh.getRange('A2:H')]).build()]);
-    [150, 220, 80, 200, 110, 110, 70, 200].forEach((w, i) => sh.setColumnWidth(i + 1, w));
-  });
+  make(SHEET.WINNERS, WINNER_HEADERS, formatWinners_);
+  if (migrateWinnerColumns_()) created.push('得獎名單（加上獎項排序欄）');
   make(SHEET.SETTINGS, ['項目', '值', '說明'], sh => {
     const rows = settingRows_();
     sh.getRange(2, 1, rows.length, 3).setValues(rows);
@@ -202,7 +238,9 @@ function buildConsole_(sh) {
   ];
   sh.getRange(1, 1, rows.length, 2).setValues(rows);
   sh.getRange('A33:E33').setValues([['名額序號', '單位', '工號', '姓名', '狀態']]).setFontWeight('bold').setBackground('#F3E7EA');
-  sh.getRange('A34').setFormula("=IFERROR(FILTER({'" + SHEET.WINNERS + "'!C2:C,'" + SHEET.WINNERS + "'!D2:D,'" + SHEET.WINNERS + "'!E2:E,'" + SHEET.WINNERS + "'!F2:F,'" + SHEET.WINNERS + "'!G2:G},'" + SHEET.WINNERS + "'!B2:B=B22),\"（還沒有得獎人）\")");
+  const win = c => "'" + SHEET.WINNERS + "'!" + columnLetter_(c) + '2:' + columnLetter_(c);
+  sh.getRange('A34').setFormula('=IFERROR(FILTER({' + [WC.SEQ, WC.UNIT, WC.ID, WC.NAME, WC.STATUS].map(win).join(',') + '},' +
+    win(WC.PRIZE) + '=B22),"（還沒有得獎人）")');
 
   sh.getRange('G1').setValue('資料檢查結果').setFontSize(14).setFontWeight('bold');
   sh.getRange('G2').setValue('（還沒有檢查過。按「摸彩系統 › 活動前 › 資料檢查」）');
@@ -563,8 +601,9 @@ function runChecks_(opts) {
     const withPhoto = prizes.filter(p => p.photo);
     const settings = readKeyValue_(SHEET.SETTINGS);
     const images = Object.keys(IMAGE_SETTINGS).map(k => [IMAGE_SETTINGS[k].replace('圖片_', ''), String(settings[IMAGE_SETTINGS[k]] || '').trim()]).filter(x => x[1]);
-    if ((withPhoto.length || images.length) && !folderId) add('提醒', '還沒初始化，無法檢查圖片', '請先執行「活動前 › 初始化」');
-    if ((withPhoto.length || images.length) && folderId) {
+    const checkImages = opts.images !== false;
+    if (checkImages && (withPhoto.length || images.length) && !folderId) add('提醒', '還沒初始化，無法檢查圖片', '請先執行「活動前 › 初始化」');
+    if (checkImages && (withPhoto.length || images.length) && folderId) {
       const files = [];
       const it = DriveApp.getFolderById(folderId).getFiles();
       while (it.hasNext()) files.push(it.next().getName());

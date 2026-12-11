@@ -1,10 +1,34 @@
-// 後台網頁：定時讀取狀態總覽，提供流程切換、人員查詢與操作、獎項、前台控制；所有寫入都由 GAS 檢查狀態後執行。
+// 後台網頁：定時讀取狀態總覽，依階段顯示說明、下一步檢查與區塊，提供流程切換、人員、獎項與前台控制；寫入都由 GAS 檢查狀態後執行。
 (() => {
 'use strict';
 
 const POLL_MS = 4000;
 const STALE_SEC = 15;
+const REQUIRED_BUILD = 15;
 const STATES = ['準備中', '報到中', '已截止', '已鎖定', '抽獎中', '已結束'];
+
+// 各階段的說明：是什麼、員工看到什麼、前台看到什麼、你現在要做什麼
+const STAGE_TEXT = {
+  '準備中': ['活動還沒開始，正在準備資料。', '掃 QR code 會看到「系統準備中」，還不能報到。', '主頁，還不能抽獎。', '確認資料檢查沒有錯誤，報到時間到了按「開始報到」。'],
+  '報到中': ['員工正在掃 QR code 報到。', '輸入工號、確認後就完成報到，畫面可以截圖。', '主頁顯示報到 QR code 與即時報到人數。', '名單上沒有的人用「現場新增」；手機不方便的人搜尋工號幫他「補報到」；報到時間到了按「截止報到」。'],
+  '已截止': ['報到已經結束，正在確認最後的抽獎名單。', '已報到的人可以查到自己的報到時間；沒報到的人會看到「報到已截止」。', '主頁，還不能抽獎。', '漏報到的人可以用「補報到」補上；名單沒問題後按「鎖定名單」。'],
+  '已鎖定': ['抽獎名單已經固定，等前台開始抽獎。', '已報到的人仍可查詢自己的報到狀態。', '已載入名單，按 ? 看到的名單版本要跟這裡一樣。', '請前台確認版本號一致；前台抽出第一位就會自動進入「抽獎中」。要改名單或獎項，先按「解除鎖定」。'],
+  '抽獎中': ['前台正在抽獎。', '已報到的人仍可查詢自己的報到狀態。', '依主持人口令抽獎、作廢、補抽。', '貴賓還沒到時，改「下一個要抽的獎項」；留意前台監看是否斷線；全部抽完後按「結束活動」。'],
+  '已結束': ['活動已經結束。', '看到「活動已結束」。', '前台專屬連結已失效。', '得獎名單的整理、列印與備註，請到 Sheet 處理。'],
+};
+const MORE_LABELS = ['這個階段是什麼', '員工那邊看到什麼', '前台那邊看到什麼'];
+
+// 各階段展開並排在前面的區塊；其他區塊收合
+const SECTION_ORDER = ['people', 'stats', 'next', 'prizes', 'stage', 'snap', 'checks'];
+const OPEN_BY_STATE = {
+  '準備中': ['checks', 'prizes'],
+  '報到中': ['people', 'stats'],
+  '已截止': ['people', 'prizes'],
+  '已鎖定': ['stage', 'snap'],
+  '抽獎中': ['stage', 'next'],
+  '已結束': [],
+};
+const LOCKED_NOTE = { people: '要改請先解除鎖定', prizes: '要改請先解除鎖定' };
 
 const params = new URLSearchParams(location.search);
 const deployId = params.get('e') || '';
@@ -21,6 +45,11 @@ let lastQuery = '';
 let searchSeq = 0;
 let pollTimer = null;
 let blocked = false;
+let preview = '';        // 預覽中的階段，空白＝看目前階段
+let layoutState = '';
+let stepsState = '';    // 區塊展開狀態對應的階段
+let userOpen = {};       // 操作員在這個階段手動展開或收合的區塊
+let layoutOpen = {};     // 程式最後一次設定的展開狀態，用來分辨是不是操作員自己點的
 
 // ── 呼叫 GAS ─────────────────────────────────────────
 
@@ -69,6 +98,7 @@ function block(text) {
   blocked = true;
   clearTimeout(pollTimer);
   $('app').hidden = true;
+  $('buildWarn').hidden = true;
   $('block').hidden = false;
   $('block').textContent = text;
 }
@@ -91,7 +121,7 @@ function showResult(r) {
   return dialog({ title: r.title || (r.ok ? '完成' : '沒有執行'), text, buttons: [{ label: '知道了', value: true, primary: true }] });
 }
 
-// buttons: [{ label, value, primary, danger }]；fields 內容由 body 提供，validate 回傳錯誤字串
+// buttons: [{ label, value, primary, danger }]；validate 回傳錯誤字串
 function dialog({ title, text, html, buttons, validate, focus }) {
   return new Promise(resolve => {
     const d = $('dlg');
@@ -174,8 +204,6 @@ function setConn(ok, text) {
     : text + '，自動重試中';
 }
 
-const stateIdx = () => STATES.indexOf(S.state);
-
 // 名單能不能改；可以改回傳空字串（跟 GAS 的 personBlock_ 相同）
 function personBlock(needsCheckin) {
   const st = S.state;
@@ -199,8 +227,10 @@ function render() {
   $('title').textContent = S.title || '（未設定活動名稱）';
   document.title = (S.title ? S.title + '｜' : '') + '摸彩系統 後台';
   if (S.sheetUrl) { $('sheetLink').href = S.sheetUrl; $('sheetLink').hidden = false; }
+  renderBuild();
   renderFlow();
   renderAlerts();
+  renderSections();
   renderStats();
   renderPrizes();
   renderStage();
@@ -210,33 +240,60 @@ function render() {
   $('peopleNote').textContent = pb;
   $('addPerson').disabled = !!pb;
   $('addPerson').title = pb;
-  $('simulate').disabled = S.state !== '報到中';
-  $('simulate').title = S.state !== '報到中' ? '只有報到中可以用' : '';
   if (lastResults && lastResults.q === lastQuery) renderResults(lastResults);
 }
 
-function renderFlow() {
-  const i = stateIdx();
-  $('steps').innerHTML = STATES.map((s, j) => '<li class="' + (j < i ? 'done' : j === i ? 'cur' : '') + '">' + esc(s) + '</li>').join('');
-  $('stateText').textContent = S.state;
-  const hints = {
-    '準備中': '報到頁還沒開放。開始報到後，員工才能掃 QR code 報到。',
-    '報到中': '員工可以掃 QR code 報到。報到時間到了按「截止報到」。',
-    '已截止': '未報到的人已經不能自己報到。確認名單後按「鎖定名單」，前台才能開始抽獎。',
-    '已鎖定': '名單已鎖定，等前台抽出第一位就會自動進入「抽獎中」。要改名單或獎項，先「解除鎖定」。',
-    '抽獎中': '前台抽獎中。全部抽完後按「結束活動」。',
-    '已結束': '活動已結束，報到頁與前台都已關閉。要列印得獎名單，先按「整理得獎名單」。',
-  };
-  $('flowHint').textContent = hints[S.state] || '';
+// 部署版本比網頁需要的舊：顯示提醒，新欄位不顯示，舊功能照常
+function renderBuild() {
+  const build = Number(S.build) || 0;
+  const old = build < REQUIRED_BUILD;
+  $('buildWarn').hidden = !old;
+  if (old) {
+    $('buildWarn').textContent = '部署版本太舊（目前 BUILD ' + (build || '不明') + '，需要 ' + REQUIRED_BUILD +
+      '），新功能還不能用，請系統管理者到 Apps Script 編輯現有部署、版本選最新。';
+  }
+}
 
+// ── 流程卡片 ─────────────────────────────────────────
+
+function renderFlow() {
+  if (preview === S.state) preview = '';
+  const shown = preview || S.state;
+  const i = STATES.indexOf(S.state);
+  $('steps').innerHTML = STATES.map((s, j) =>
+    '<li><button type="button" data-step="' + esc(s) + '" class="' + (j < i ? 'done' : j === i ? 'cur' : '') + (s === preview ? ' pv' : '') + '"' +
+    (j === i ? ' aria-current="step"' : '') + '>' + esc(s) + '</button></li>').join('');
+
+  // 手機上步驟列可橫向捲動，換階段時把目前階段捲進畫面
+  if (S.state !== stepsState) {
+    stepsState = S.state;
+    const cur = $('steps').querySelector('button.cur');
+    if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+  $('previewBar').hidden = !preview;
+  $('previewText').textContent = preview ? '預覽：' + preview + '（目前是' + S.state + '）' : '';
+  $('nowLine').innerHTML = (preview ? '預覽：' : '目前：') + '<b>' + esc(shown) + '</b>';
+
+  const t = STAGE_TEXT[shown] || ['', '', '', ''];
+  $('todo').textContent = t[3];
+  $('moreList').innerHTML = MORE_LABELS.map((label, k) => '<dt>' + esc(label) + '</dt><dd>' + esc(t[k]) + '</dd>').join('');
+
+  $('flowSide').hidden = !!preview;
+  if (!preview) {
+    renderFlowButtons();
+    renderGuide();
+  }
+}
+
+function renderFlowButtons() {
   const b = [];
   const add = (label, handler, cls) => b.push({ label, handler, cls });
+  const ready = !S.guide || S.guide.ready;
   if (S.state === '準備中') add('開始報到', flowStart, 'primary big');
   if (S.state === '報到中') add('截止報到', el => flowSimple(el, 'close', '截止後，還沒報到的人就不能自己報到（之後仍可由後台補報到，直到鎖定名單）。'), 'primary big');
   if (S.state === '已截止') add('鎖定名單', el => flowSimple(el, 'lock'), 'primary big');
   if (S.state === '已鎖定') add('解除鎖定', el => flowSimple(el, 'unlock', '解除後回到「已截止」，可以修改人員與獎項，改完要再按「鎖定名單」，前台也要重新整理。'), '');
   if (S.state === '抽獎中') add('結束活動', flowEnd, 'danger big');
-  if (S.state === '抽獎中' || S.state === '已結束') add('整理得獎名單', el => flowSimple(el, 'sort'), '');
   const box = $('flowBtns');
   box.innerHTML = '';
   b.forEach(x => {
@@ -244,24 +301,84 @@ function renderFlow() {
     el.type = 'button';
     el.className = 'btn ' + x.cls;
     el.textContent = x.label;
+    // 下一步檢查擋下時，主要按鈕不能按（解除鎖定不受影響）
+    if (x.cls.indexOf('big') >= 0 && !ready) { el.disabled = true; el.title = '先處理右邊列出的問題'; }
     el.onclick = () => x.handler(el);
     box.appendChild(el);
   });
-  if (S.state === '已鎖定') {
-    const span = document.createElement('span');
-    span.className = 'muted';
-    span.textContent = '等待前台開始抽獎';
-    box.prepend(span);
-  }
+}
+
+// 下一步檢查：能按顯示綠色「可以按」，不能按或要注意的列出「原因 → 處理方式」
+function renderGuide() {
+  const g = S.guide;
+  const box = $('guide');
+  // 已結束時下方已有一整塊說明，這裡不重複
+  if (!g || S.state === '已結束') { box.innerHTML = ''; return; }
+  const line = (cls, x) => '<li class="' + cls + '"><b>' + esc(x.reason) + '</b>' + (x.fix ? '<span class="fix">→ ' + esc(x.fix) + '</span>' : '') + '</li>';
+  const parts = [];
+  if (g.action && g.ready) parts.push('<div class="ok">可以按「' + esc(g.action) + '」</div>');
+  if (g.action && !g.ready) parts.push('<div class="stop">還不能按「' + esc(g.action) + '」</div>');
+  if (g.wait && g.wait.length) parts.push('<div class="waiting">等待中</div>');
+  const items = (g.items || []).map(x => line(x.level === 'block' ? 'stopper' : 'warn', x))
+    .concat((g.wait || []).map(x => line('wait', x)));
+  if (items.length) parts.push('<ul>' + items.join('') + '</ul>');
+  if (g.note) parts.push('<p class="gnote">' + esc(g.note) + '</p>');
+  box.innerHTML = parts.join('');
 }
 
 function renderAlerts() {
   const a = [];
-  if (!S.deployed) a.push('還沒完成初始化（部署 ID 未設定），請系統管理者執行「活動前 › 初始化」。');
-  if (S.snapshot.prizeChanged) a.push('獎項在鎖定後被修改，前台會拒絕抽獎。還沒開抽：解除鎖定 → 重新鎖定。已經開抽：把獎項分頁改回原樣。');
+  if (!S.deployed && !(S.guide && S.state === '準備中')) a.push('還沒完成初始化（部署 ID 未設定），請系統管理者執行「活動前 › 初始化」。');
+  if (S.snapshot.prizeChanged && S.state !== '已鎖定') a.push('獎項在鎖定後被修改，前台會拒絕抽獎。還沒開抽：解除鎖定 → 重新鎖定。已經開抽：把獎項分頁改回原樣。');
   if (S.stage.rejected > 0) a.push('舊前台補寫被拒 ' + S.stage.rejected + ' 筆：換電腦接手後，舊的那台有結果沒寫進來，請以台下看到的結果在得獎名單人工補登。');
   if (S.errors10 > 0) a.push('最近 10 分鐘有 ' + S.errors10 + ' 次系統錯誤，請通知系統管理者看 Log 分頁。');
   $('alerts').innerHTML = a.map(t => '<div class="alert">' + esc(t) + '</div>').join('');
+}
+
+// ── 依階段排列的區塊 ─────────────────────────────────
+
+function renderSections() {
+  const st = S.state;
+  if (st !== layoutState) { layoutState = st; userOpen = {}; }
+  const openList = OPEN_BY_STATE[st] || [];
+  const ended = st === '已結束';
+  $('endNote').hidden = !ended;
+  $('endNote').style.order = 0;
+
+  // 抽獎中把「下一個要抽的獎項」從獎項區塊拉出來，其他階段放回獎項區塊
+  const drawing = st === '抽獎中';
+  $('sec-next').hidden = !drawing;
+  const home = drawing ? $('nextHome') : $('sec-prizes').querySelector('.sec-body');
+  if ($('nextBox').parentNode !== home) {
+    if (drawing) home.appendChild($('nextBox'));
+    else home.insertBefore($('nextBox'), $('prizeNote'));
+  }
+
+  let order = 1;
+  const placed = {};
+  openList.forEach(id => { placed[id] = order++; });
+  SECTION_ORDER.forEach(id => { if (!placed[id]) placed[id] = 100 + order++; });
+  SECTION_ORDER.forEach(id => {
+    const el = $('sec-' + id);
+    const byDefault = openList.indexOf(id) >= 0;
+    const open = id in userOpen ? userOpen[id] : byDefault;
+    layoutOpen[id] = open;
+    if (el.open !== open) el.open = open;
+    el.style.order = placed[id];
+    el.classList.toggle('sec-main', byDefault);
+    el.querySelector('.sum-note').textContent = st === '已鎖定' && LOCKED_NOTE[id] ? LOCKED_NOTE[id] : summaryNote(id);
+  });
+}
+
+// 收合時標題旁的一行摘要
+function summaryNote(id) {
+  if (id === 'stats') return S.stats.checked + ' / ' + S.stats.total + ' 已報到';
+  if (id === 'snap') return S.snapshot.locked ? '版本 ' + S.snapshot.version + '・' + S.snapshot.pool + ' 人' : '還沒鎖定';
+  if (id === 'stage') return S.stage.active ? '前台 ' + S.stage.active + (S.stage.page ? '・' + S.stage.page : '') : '還沒有前台開啟';
+  if (id === 'checks') return S.checks.rows.length ? S.checks.rows.filter(r => r[0] === '錯誤').length + ' 個錯誤' : '';
+  if (id === 'prizes') return S.prizes.length + ' 項';
+  if (id === 'next') return S.nextPrize || (S.defaultNext ? '照排序：' + S.defaultNext : '');
+  return '';
 }
 
 function renderStats() {
@@ -269,9 +386,9 @@ function renderStats() {
   $('sTotal').textContent = S.stats.total;
   $('sEligible').textContent = S.stats.eligible;
   const s = S.snapshot;
-  $('snap').textContent = s.locked
-    ? '名單已鎖定：版本 ' + s.version + '，抽獎池 ' + s.pool + ' 人，檢查碼 ' + s.hash + '（前台按 ? 看到的版本要一樣）'
-    : '名單還沒鎖定';
+  $('snap').innerHTML = s.locked
+    ? '<div><span>名單版本</span><b>' + esc(s.version) + '</b></div><div><span>抽獎池</span><b>' + esc(s.pool) + ' 人</b></div><div><span>檢查碼</span><b class="hash">' + esc(s.hash) + '</b></div>'
+    : '<p class="muted">名單還沒鎖定。</p>';
 }
 
 function renderPrizes() {
@@ -284,12 +401,15 @@ function renderPrizes() {
   const sel = $('nextPrize');
   if (document.activeElement !== sel) {
     const undone = S.prizes.filter(p => p.name && p.status !== '已完成');
-    const names = [];
-    undone.forEach(p => { if (names.indexOf(p.name) < 0) names.push(p.name); });
+    const count = {};
+    S.prizes.forEach(p => { count[p.name] = (count[p.name] || 0) + 1; });
+    // 同名獎項標排序與份數；選了寫進 Sheet 的仍是名稱
+    const label = p => (count[p.name] > 1 ? p.sort + ' / ' + p.name + '（' + p.qty + ' 份）' : p.name);
+    const chosen = undone.filter(p => p.name === S.nextPrize)[0];
     sel.innerHTML = '<option value="">照排序' + (S.defaultNext ? '（目前是：' + esc(S.defaultNext) + '）' : '') + '</option>' +
-      names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') +
-      (S.nextPrize && names.indexOf(S.nextPrize) < 0 ? '<option value="' + esc(S.nextPrize) + '">' + esc(S.nextPrize) + '（已抽完）</option>' : '');
-    sel.value = S.nextPrize || '';
+      undone.map(p => '<option value="' + esc(p.sort) + '" data-name="' + esc(p.name) + '">' + esc(label(p)) + '</option>').join('') +
+      (S.nextPrize && !chosen ? '<option value="__done" data-name="' + esc(S.nextPrize) + '">' + esc(S.nextPrize) + '（已抽完）</option>' : '');
+    sel.value = chosen ? String(chosen.sort) : S.nextPrize ? '__done' : '';
     sel.disabled = S.state === '已結束';
   }
 
@@ -303,8 +423,8 @@ function renderPrizes() {
       ? '<span class="n">' + esc(p.qty) + '</span>'
       : '<span class="qty"><input type="number" min="1" max="10" value="' + esc(p.qty) + '" data-sort="' + esc(p.sort) + '" data-old="' + esc(p.qty) + '" aria-label="' + esc(p.name) + ' 數量"><button type="button" class="btn sm" data-save="' + esc(p.sort) + '" hidden>儲存</button></span>';
     return '<tr class="' + (p.status === '已完成' ? 'done' : '') + (p.name === next && p.status !== '已完成' ? ' isnext' : '') + '">' +
-      '<td class="n">' + esc(p.sort) + '</td><td>' + esc(p.name) + (p.desc ? '<div class="muted small">' + esc(p.desc) + '</div>' : '') + '</td>' +
-      '<td class="n">' + qty + '</td><td>' + esc(p.mode) + '</td><td>' + esc(status) + esc(drawn) + '</td></tr>';
+      '<td class="n">' + esc(p.sort) + '</td><td class="pname">' + esc(p.name) + (p.desc ? '<div class="muted small">' + esc(p.desc) + '</div>' : '') + '</td>' +
+      '<td class="n">' + qty + '</td><td class="nowrap">' + esc(p.mode) + '</td><td class="nowrap">' + esc(status) + esc(drawn) + '</td></tr>';
   }).join('') || '<tr><td colspan="5" class="muted">獎項分頁還沒有獎項</td></tr>';
 }
 
@@ -336,14 +456,14 @@ function renderChecks() {
 
 // ── 流程 ────────────────────────────────────────────
 
+// 遇到彩排留下的資料：只能「保留並開始」或取消，清除資料要到 Sheet
 async function flowStart(btn) {
   let r = await act(btn, 'flow', { act: 'start' });
   if (r && r.code === 'leftover') {
     const v = await dialog({
-      title: r.title, text: r.message + '\n\n「先清除資料」會清掉報到時間與得獎名單（可以先備份）；「保留並開始」會直接開始報到。',
-      buttons: [{ label: '取消', value: null }, { label: '保留並開始', value: 'keep' }, { label: '先清除資料', value: 'clear', primary: true }],
+      title: r.title, text: r.message,
+      buttons: [{ label: '取消', value: null }, { label: '保留並開始', value: 'keep', primary: true }],
     });
-    if (v === 'clear') return clearData();
     if (v !== 'keep') return;
     r = await act(btn, 'flow', { act: 'start', confirm: true });
   }
@@ -358,7 +478,11 @@ async function flowSimple(btn, op, warn) {
 }
 
 async function flowEnd(btn) {
-  const ok = await confirmBox('確定要結束活動？', '結束後：報到頁顯示「活動已結束」、前台專屬連結失效，這個動作不能復原。\n請確認所有獎項都已抽完。', '結束活動', true);
+  const undone = (S.guide && S.guide.undone) || [];
+  const left = undone.length
+    ? '\n\n還有 ' + undone.length + ' 個獎項沒抽完：\n・' + undone.join('\n・')
+    : '\n\n所有獎項都已抽完。';
+  const ok = await confirmBox('確定要結束活動？', '結束後：報到頁顯示「活動已結束」、前台專屬連結失效，這個動作不能復原。' + left, '結束活動', true);
   if (!ok) return;
   showResult(await act(btn, 'flow', { act: 'end' }));
 }
@@ -412,7 +536,7 @@ function renderResults(r) {
     const acts = removed
       ? btn('恢復', 'restore', p.id, regBlock)
       : (p.time ? btn('取消報到', 'uncheckin', p.id, timeBlock) : btn('補報到', 'checkin', p.id, timeBlock, 'primary')) + btn('移除', 'remove', p.id, regBlock, 'danger');
-    return '<div class="person' + (removed ? ' removed' : '') + '" data-pid="' + esc(p.id) + '"><div>' +
+    return '<div class="person' + (removed ? ' removed' : '') + '" data-pid="' + esc(p.id) + '"><div class="who">' +
       '<span class="nm">' + esc(p.name) + '</span><span class="unit">' + esc(p.unit) + '</span><span class="id">' + esc(p.id) + '</span>' +
       '<div class="meta">' + badges + '</div></div><div class="acts">' + acts + '</div></div>';
   }).join('');
@@ -508,7 +632,7 @@ async function addPrize() {
   showResult(await act($('addPrize'), 'addPrize', { name: $('pName').value, desc: $('pDesc').value, qty: Number($('pQty').value), mode: $('pMode').value }));
 }
 
-// ── 前台、資料檢查、進階 ─────────────────────────────
+// ── 前台 ────────────────────────────────────────────
 
 async function forceSwitch(btn) {
   const v = await dialog({
@@ -529,21 +653,6 @@ async function forceSwitch(btn) {
   showResult(r);
 }
 
-async function clearData() {
-  const v = await dialog({
-    title: '清除資料',
-    html: '<p><b>會清除</b>：報到時間、中獎獎項、得獎名單、前台狀態、名單快照、操作紀錄<br><b>不會清除</b>：人員名單、獎項、設定、Log<br>系統回到「準備中」，前台需要重新開啟。</p>' +
-      '<label class="field"><span>請輸入「確定清除」</span><input type="text" id="fClear" autocomplete="off"></label>' +
-      '<label class="check"><input type="checkbox" id="fBackup" checked><span>清除前先備份（整份 Sheet 複製到「備份」資料夾）。彩排時可以不勾，避免備份堆積。</span></label>',
-    buttons: [{ label: '取消', value: false }, { label: '清除', value: true, danger: true }],
-    validate: () => ($('fClear').value.trim() === '確定清除' ? '' : '請輸入「確定清除」'),
-    focus: 'fClear',
-  });
-  if (!v) return;
-  showResult(await act($('clearData'), 'advanced', { act: 'clear', text: $('fClear').value, backup: $('fBackup').checked }, 120000));
-  if (lastQuery) search(lastQuery, false);
-}
-
 // ── 綁定事件 ────────────────────────────────────────
 
 function bind() {
@@ -561,10 +670,25 @@ function bind() {
     const b = e.target.closest('button[data-act]');
     if (b) personAct(b, b.dataset.act, b.dataset.id);
   });
+  $('steps').addEventListener('click', e => {
+    const b = e.target.closest('button[data-step]');
+    if (!b || !S) return;
+    preview = b.dataset.step === S.state ? '' : b.dataset.step;
+    renderFlow();
+  });
+  $('backToNow').onclick = () => { preview = ''; renderFlow(); };
+  document.querySelectorAll('details.sec').forEach(el => {
+    el.addEventListener('toggle', () => {
+      const id = el.dataset.sec;
+      if (el.open !== layoutOpen[id]) { userOpen[id] = el.open; layoutOpen[id] = el.open; }
+    });
+  });
   $('addPerson').onclick = addPerson;
   $('addPrize').onclick = addPrize;
   $('nextPrize').onchange = async e => {
-    const r = await act(e.target, 'nextPrize', { name: e.target.value });
+    const opt = e.target.selectedOptions[0];
+    const name = opt && e.target.value ? opt.dataset.name : '';
+    const r = await act(e.target, 'nextPrize', { name });
     if (r) showResult(r);
     e.target.blur();
   };
@@ -589,13 +713,6 @@ function bind() {
   };
   $('forceSwitch').onclick = e => forceSwitch(e.currentTarget);
   $('runCheck').onclick = async e => showResult(await act(e.currentTarget, 'check', null, 90000));
-  $('simulate').onclick = async e => {
-    const btn = e.currentTarget;
-    if (await confirmBox('模擬全員報到？', '會把所有「可否摸彩＝是」、沒有移除、還沒報到的人填上目前時間。\n只用在彩排，正式活動不要按。', '模擬報到', true)) {
-      showResult(await act(btn, 'advanced', { act: 'simulate' }, 90000));
-    }
-  };
-  $('clearData').onclick = clearData;
   $('issues').addEventListener('click', e => { const li = e.target.closest('li'); if (li) li.classList.toggle('open'); });
   $('who').onclick = () => askName(false);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

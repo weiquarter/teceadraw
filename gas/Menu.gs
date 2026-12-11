@@ -29,9 +29,15 @@ function onOpen() {
 // 直接在 Sheet 打字時，讓 API 的快取知道要重讀；鎖定後改獎項要標記
 function onEdit(e) {
   const name = e && e.range && e.range.getSheet().getName();
-  if (name === SHEET.PEOPLE) markPeopleDirty_();
-  else if (name === SHEET.SETTINGS) invalidateConfig_();
-  else if (name === SHEET.PRIZES) refreshPrizeChanged_();
+  if (name === SHEET.PEOPLE) {
+    markPeopleDirty_();
+    clearLockCheck_();
+  } else if (name === SHEET.SETTINGS) {
+    invalidateConfig_();
+  } else if (name === SHEET.PRIZES) {
+    refreshPrizeChanged_();
+    clearLockCheck_();
+  }
 }
 
 // 跟鎖定時的檢查碼比對，改回原樣就會解除警告
@@ -71,11 +77,16 @@ function startCheckin_(keepLeftover) {
   }
   const bad = stateError_(STATE.PREP, '開始報到');
   if (bad) return bad;
-  if (!keepLeftover && hasLeftoverData_()) {
-    return {
-      ok: false, code: 'leftover', title: '偵測到之前留下的資料',
-      message: '人員分頁已有報到時間，或得獎名單已有資料（可能是彩排留下的）。要先清除嗎？',
-    };
+  if (!keepLeftover) {
+    const left = leftoverCounts_();
+    if (left.checkins || left.winners) {
+      return {
+        ok: false, code: 'leftover', title: '偵測到之前留下的資料', leftover: left,
+        message: leftoverText_(left) + (CALLER.web
+          ? '\n\n可以「保留並開始」，或請系統管理者在 Sheet 執行「進階 › 清除資料」後再按一次「開始報到」。'
+          : '要先清除嗎？'),
+      };
+    }
   }
   const t = transition_(STATE.PREP, STATE.OPEN, '開始報到', () => {
     protectWarning_(SHEET.PEOPLE, '摸彩系統：報到中，請勿刪列或排序');
@@ -222,14 +233,13 @@ function sortWinners_() {
   const sh = sheet_(SHEET.WINNERS);
   const last = sh.getLastRow();
   if (last < 3) return { ok: true, title: '不需要整理', message: '得獎名單少於兩筆，不需要整理。' };
-  const order = {};
-  readPrizes_().forEach(p => { order[p.name] = p.sort; });
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     const range = sh.getRange(2, 1, last - 1, WINNER_HEADERS.length);
     const rows = range.getValues();
-    const key = r => [r[1] in order ? order[r[1]] : 9999, r[6] === '作廢' ? 1 : 0, Number(r[2]) || 0];
+    const sortOf = r => (r[WC.SORT - 1] === '' || isNaN(Number(r[WC.SORT - 1])) ? 9999 : Number(r[WC.SORT - 1]));
+    const key = r => [sortOf(r), r[WC.STATUS - 1] === '作廢' ? 1 : 0, Number(r[WC.SEQ - 1]) || 0];
     rows.sort((a, b) => {
       const ka = key(a), kb = key(b);
       for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
@@ -265,7 +275,10 @@ function endEvent_() {
     PropertiesService.getScriptProperties().deleteProperty('STAGE_KEY');
   });
   if (!t.ok) return t;
-  return { ok: true, title: '活動已結束', message: '列印前請先按「整理得獎名單」。' };
+  return {
+    ok: true, title: '活動已結束',
+    message: CALLER.web ? '得獎名單的整理、列印與備註，請到 Sheet 處理。' : '列印前請先按「整理得獎名單」。',
+  };
 }
 
 // ── 共用 ────────────────────────────────────────────
@@ -281,6 +294,7 @@ function transition_(from, to, actionName, extra) {
     }
     if (extra) extra();
     sysSet_('系統狀態', to);
+    clearLockCheck_();
     SpreadsheetApp.flush();
     invalidateConfig_();
     log_(actionName, true, Date.now() - t0, from + ' → ' + to);
@@ -307,9 +321,18 @@ function removeSystemProtections_() {
   });
 }
 
-function hasLeftoverData_() {
+// 彩排留下的資料筆數：人員分頁的報到時間、得獎名單；會讀整欄報到時間，只在準備中呼叫
+function leftoverCounts_() {
   const people = sheet_(SHEET.PEOPLE);
   const last = people.getLastRow();
-  if (last >= 2 && people.getRange(2, PC.TIME, last - 1, 1).getValues().some(r => r[0] !== '')) return true;
-  return sheet_(SHEET.WINNERS).getLastRow() >= 2;
+  const checkins = last >= 2 ? people.getRange(2, PC.TIME, last - 1, 1).getValues().filter(r => r[0] !== '').length : 0;
+  const winners = Math.max(sheet_(SHEET.WINNERS).getLastRow() - 1, 0);
+  return { checkins: checkins, winners: winners };
+}
+
+function leftoverText_(left) {
+  const parts = [];
+  if (left.checkins) parts.push('人員分頁有 ' + left.checkins + ' 筆報到時間');
+  if (left.winners) parts.push('得獎名單有 ' + left.winners + ' 筆');
+  return parts.join('、') + '，看起來是彩排留下的。';
 }
