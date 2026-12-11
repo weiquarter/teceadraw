@@ -1,4 +1,4 @@
-/** 「摸彩系統」選單、編輯時清快取，以及「活動當天」的動作：開始／截止報到、鎖定／解除、整理得獎名單、結束活動。邏輯函式回傳結果，選單與後台網頁共用。 */
+/** 「摸彩系統」選單、編輯時清快取，以及「活動當天」的動作：開始／截止／重新開放報到、鎖定／解除、整理得獎名單、結束活動。邏輯函式回傳結果，選單與後台網頁共用。 */
 
 function onOpen() {
   const ui = SpreadsheetApp.getUi();
@@ -10,6 +10,7 @@ function onOpen() {
     .addSubMenu(ui.createMenu('活動當天')
       .addItem('開始報到', 'menuStartCheckin')
       .addItem('截止報到', 'menuCloseCheckin')
+      .addItem('重新開放報到', 'menuReopenCheckin')
       .addItem('鎖定名單', 'menuLock')
       .addItem('解除鎖定', 'menuUnlock')
       .addSeparator()
@@ -119,6 +120,26 @@ function closeCheckin_() {
   };
 }
 
+// ── 重新開放報到 ─────────────────────────────────────
+
+function menuReopenCheckin() {
+  showResult_(reopenCheckin_());
+}
+
+// 不小心截止時，回到報到中讓員工繼續自己報到；鎖定後要先解除鎖定
+function reopenCheckin_() {
+  const state = currentState_();
+  if (state === STATE.LOCKED) {
+    return { ok: false, code: 'badState', title: '現在不能「重新開放報到」', message: '已鎖定名單，要先「解除鎖定」，才能重新開放報到。' };
+  }
+  const bad = stateError_(STATE.CLOSED, '重新開放報到');
+  if (bad) return bad;
+  const t = transition_(STATE.CLOSED, STATE.OPEN, '重新開放報到');
+  if (!t.ok) return t;
+  rebuildMap_();
+  return { ok: true, title: '已重新開放報到', message: '回到「報到中」，員工可以繼續掃 QR code 報到。報到時間到了再按一次「截止報到」。' };
+}
+
 // ── 鎖定名單 ─────────────────────────────────────────
 
 function menuLock() {
@@ -152,7 +173,7 @@ function lockPool_() {
   return {
     ok: true, title: '已鎖定名單', issues: result.issues,
     message: '名單版本：' + result.version + '\n抽獎池：' + result.pool + ' 人\n獎項：' + result.prizeCount + ' 項，共 ' + result.qty + ' 份\n\n' +
-      '獎項與人員分頁已加上修改警告。前台請重新整理，確認畫面上的版本號跟' + (CALLER.web ? '這裡' : '控制台') + '一致。',
+      '獎項與人員分頁已加上修改警告。前台會在幾秒內自動載入名單，請前台按 ? 確認版本號跟' + (CALLER.web ? '這裡' : '控制台') + '一致。',
   };
 }
 

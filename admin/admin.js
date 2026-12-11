@@ -284,6 +284,7 @@ function renderFlowButtons() {
   if (S.state === '準備中') add('開始報到', flowStart, 'primary big');
   if (S.state === '報到中') add('截止報到', el => flowSimple(el, 'close', '截止後，還沒報到的人就不能自己報到（之後仍可由後台補報到，直到鎖定名單）。'), 'primary big');
   if (S.state === '已截止') add('鎖定名單', el => flowSimple(el, 'lock'), 'primary big');
+  if (S.state === '已截止') add('重新開放報到', el => flowSimple(el, 'reopen', '回到「報到中」，員工可以繼續掃 QR code 報到。不小心按到截止時使用；報到時間到了要再按一次「截止報到」。'), '');
   if (S.state === '已鎖定') add('解除鎖定', el => flowSimple(el, 'unlock', '解除後回到「已截止」，可以修改人員與獎項，改完要再按「鎖定名單」，前台也要重新整理。'), '');
   if (S.state === '抽獎中') add('結束活動', flowEnd, 'danger big');
   const box = $('flowBtns');
