@@ -178,8 +178,6 @@ main { max-width: 1440px; margin: 0 auto; padding: 20px 28px 60px; }
 .ptable td.pname { overflow-wrap: anywhere; min-width: 140px; }
 .ptable tr.done td { color: var(--ink-soft); }
 .ptable tr.isnext td { background: var(--warn-bg); }
-.qty { display: inline-flex; gap: 4px; align-items: center; }
-.qty input { width: 56px; padding: 6px; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; font: 700 14px var(--f-num); }
 
 /* 前台監看 */
 .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0 0 12px; }
