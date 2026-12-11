@@ -11,6 +11,7 @@ function routes_() {
     stageLoad: apiStageLoad_,
     stageAsset: apiStageAsset_,
     recordDraw: apiRecordDraw_,
+    admin: apiAdmin_,
   };
 }
 

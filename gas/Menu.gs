@@ -1,4 +1,4 @@
-/** 「摸彩系統」選單、編輯時清快取，以及「活動當天」的動作：開始／截止報到、鎖定／解除、整理得獎名單、結束活動。 */
+/** 「摸彩系統」選單、編輯時清快取，以及「活動當天」的動作：開始／截止報到、鎖定／解除、整理得獎名單、結束活動。邏輯函式回傳結果，選單與後台網頁共用。 */
 
 function onOpen() {
   const ui = SpreadsheetApp.getUi();
@@ -21,7 +21,8 @@ function onOpen() {
     .addSubMenu(ui.createMenu('進階')
       .addItem('模擬全員報到', 'menuSimulateCheckin')
       .addItem('清除資料', 'menuClearData')
-      .addItem('重新產生前台連結', 'menuRegenStageKey'))
+      .addItem('重新產生前台連結', 'menuRegenStageKey')
+      .addItem('重新產生後台連結', 'menuRegenAdminKey'))
     .addToUi();
 }
 
@@ -30,55 +31,92 @@ function onEdit(e) {
   const name = e && e.range && e.range.getSheet().getName();
   if (name === SHEET.PEOPLE) markPeopleDirty_();
   else if (name === SHEET.SETTINGS) invalidateConfig_();
-  else if (name === SHEET.PRIZES) {
-    const state = currentState_();
-    // 跟鎖定時的檢查碼比對，改回原樣就會解除警告
-    if (state === STATE.LOCKED || state === STATE.DRAWING) {
-      sysSet_('獎項鎖定後變更', prizeHash_(readPrizes_()) === String(sysGet_('獎項檢查碼')) ? '' : '是');
-    }
+  else if (name === SHEET.PRIZES) refreshPrizeChanged_();
+}
+
+// 跟鎖定時的檢查碼比對，改回原樣就會解除警告
+function refreshPrizeChanged_() {
+  const state = currentState_();
+  if (state === STATE.LOCKED || state === STATE.DRAWING) {
+    sysSet_('獎項鎖定後變更', prizeHash_(readPrizes_()) === String(sysGet_('獎項檢查碼')) ? '' : '是');
   }
 }
+
+// 選單顯示邏輯函式的結果
+function showResult_(r) {
+  const ui = SpreadsheetApp.getUi();
+  ui.alert(r.title || '', r.message || '', ui.ButtonSet.OK);
+}
+
+// ── 開始報到 ─────────────────────────────────────────
 
 function menuStartCheckin() {
   const ui = SpreadsheetApp.getUi();
-  if (!sysGet_('部署ID')) {
-    ui.alert('還沒完成部署設定', '請先由系統管理者執行「摸彩系統 › 活動前 › 初始化」。', ui.ButtonSet.OK);
-    return;
-  }
-  if (!checkState_(STATE.PREP, '開始報到')) return;
-  if (hasLeftoverData_()) {
-    const r = ui.alert('偵測到之前留下的資料',
-      '人員分頁已有報到時間，或得獎名單已有資料（可能是彩排留下的）。\n要先清除嗎？\n\n' +
-      '按「是」打開清除畫面，清除完成後請再按一次「開始報到」。\n按「否」保留資料，直接開始報到。',
+  let r = startCheckin_(false);
+  if (r.code === 'leftover') {
+    const a = ui.alert(r.title,
+      r.message + '\n\n按「是」打開清除畫面，清除完成後請再按一次「開始報到」。\n按「否」保留資料，直接開始報到。',
       ui.ButtonSet.YES_NO_CANCEL);
-    if (r === ui.Button.YES) { menuClearData(); return; }
-    if (r !== ui.Button.NO) return;
+    if (a === ui.Button.YES) { menuClearData(); return; }
+    if (a !== ui.Button.NO) return;
+    r = startCheckin_(true);
   }
-  const ok = transition_(STATE.PREP, STATE.OPEN, '開始報到', () => {
+  showResult_(r);
+}
+
+// keepLeftover 為 true 時，不再提醒彩排留下的資料
+function startCheckin_(keepLeftover) {
+  if (!sysGet_('部署ID')) {
+    return { ok: false, code: 'notInit', title: '還沒完成部署設定', message: '請先由系統管理者執行「摸彩系統 › 活動前 › 初始化」。' };
+  }
+  const bad = stateError_(STATE.PREP, '開始報到');
+  if (bad) return bad;
+  if (!keepLeftover && hasLeftoverData_()) {
+    return {
+      ok: false, code: 'leftover', title: '偵測到之前留下的資料',
+      message: '人員分頁已有報到時間，或得獎名單已有資料（可能是彩排留下的）。要先清除嗎？',
+    };
+  }
+  const t = transition_(STATE.PREP, STATE.OPEN, '開始報到', () => {
     protectWarning_(SHEET.PEOPLE, '摸彩系統：報到中，請勿刪列或排序');
   });
-  if (!ok) return;
+  if (!t.ok) return t;
   rebuildMap_();
-  ui.alert('已開始報到', '報到頁已開放。\n提醒：人員分頁不刪列、不排序，新增一律加在最下面。', ui.ButtonSet.OK);
+  return { ok: true, title: '已開始報到', message: '報到頁已開放。\n提醒：人員分頁不刪列、不排序，新增一律加在最下面。' };
 }
+
+// ── 截止報到 ─────────────────────────────────────────
 
 function menuCloseCheckin() {
-  const ui = SpreadsheetApp.getUi();
-  if (!checkState_(STATE.OPEN, '截止報到')) return;
-  if (!transition_(STATE.OPEN, STATE.CLOSED, '截止報到', () => {
-    // 先把還沒寫進 Sheet 的報到全部寫完，再切狀態
-    for (let i = 0; i < 10 && flushLocked_() > 0; i++) { /* 直到沒有待寫入 */ }
-  })) return;
-  const issues = runChecks_({ people: false, prizes: true });
-  writeCheckResults_('截止報到時的獎項檢查', issues);
-  ui.alert('已截止報到',
-    '已報到的人仍可查詢自己的報到狀態，未報到的人會看到「報到已截止」。\n\n' +
-    checkSummary_(issues, '獎項檢查') + '\n\n下一步：' + NEXT_STEP[STATE.CLOSED], ui.ButtonSet.OK);
+  showResult_(closeCheckin_());
 }
 
+function closeCheckin_() {
+  const bad = stateError_(STATE.OPEN, '截止報到');
+  if (bad) return bad;
+  const t = transition_(STATE.OPEN, STATE.CLOSED, '截止報到', () => {
+    // 先把還沒寫進 Sheet 的報到全部寫完，再切狀態
+    for (let i = 0; i < 10 && flushLocked_() > 0; i++) { /* 直到沒有待寫入 */ }
+  });
+  if (!t.ok) return t;
+  const issues = runChecks_({ people: false, prizes: true });
+  writeCheckResults_('截止報到時的獎項檢查', issues);
+  return {
+    ok: true, title: '已截止報到', issues: issues,
+    message: '已報到的人仍可查詢自己的報到狀態，未報到的人會看到「報到已截止」。\n\n' +
+      checkSummary_(issues, '獎項檢查') + '\n\n下一步：' + (CALLER.web ? NEXT_ACTION : NEXT_STEP)[STATE.CLOSED],
+  };
+}
+
+// ── 鎖定名單 ─────────────────────────────────────────
+
 function menuLock() {
-  const ui = SpreadsheetApp.getUi();
-  if (!checkState_(STATE.CLOSED, '鎖定名單')) return;
+  showResult_(lockPool_());
+}
+
+function lockPool_() {
+  const bad = stateError_(STATE.CLOSED, '鎖定名單');
+  if (bad) return bad;
   const t0 = Date.now();
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -94,13 +132,17 @@ function menuLock() {
   writeCheckResults_('鎖定名單時的檢查', result.issues);
   if (!result.ok) {
     log_('鎖定名單', false, Date.now() - t0, '', '', result.reason);
-    ui.alert('沒有鎖定', result.reason + '\n\n詳細內容在控制台右側的「資料檢查結果」。修正後再按一次「鎖定名單」。', ui.ButtonSet.OK);
-    return;
+    return {
+      ok: false, code: 'lockBlocked', title: '沒有鎖定', issues: result.issues,
+      message: result.reason + '\n\n詳細內容在' + (CALLER.web ? '「資料檢查結果」' : '控制台右側的「資料檢查結果」') + '。修正後再按一次「鎖定名單」。',
+    };
   }
   log_('鎖定名單', true, Date.now() - t0, '版本 ' + result.version + '，抽獎池 ' + result.pool + ' 人');
-  ui.alert('已鎖定名單',
-    '名單版本：' + result.version + '\n抽獎池：' + result.pool + ' 人\n獎項：' + result.prizeCount + ' 項，共 ' + result.qty + ' 份\n\n' +
-    '獎項與人員分頁已加上修改警告。前台請重新整理，確認畫面上的版本號跟控制台一致。', ui.ButtonSet.OK);
+  return {
+    ok: true, title: '已鎖定名單', issues: result.issues,
+    message: '名單版本：' + result.version + '\n抽獎池：' + result.pool + ' 人\n獎項：' + result.prizeCount + ' 項，共 ' + result.qty + ' 份\n\n' +
+      '獎項與人員分頁已加上修改警告。前台請重新整理，確認畫面上的版本號跟' + (CALLER.web ? '這裡' : '控制台') + '一致。',
+  };
 }
 
 // 呼叫前要持有 Script Lock
@@ -142,15 +184,19 @@ function lockLocked_() {
   };
 }
 
+// ── 解除鎖定 ─────────────────────────────────────────
+
 function menuUnlock() {
-  const ui = SpreadsheetApp.getUi();
-  const state = currentState_();
-  if (state === STATE.DRAWING) {
-    ui.alert('不能解除鎖定', '前台已經抽出第一位，名單不能再改。', ui.ButtonSet.OK);
-    return;
+  showResult_(unlockPool_());
+}
+
+function unlockPool_() {
+  if (currentState_() === STATE.DRAWING) {
+    return { ok: false, code: 'badState', title: '不能解除鎖定', message: '前台已經抽出第一位，名單不能再改。' };
   }
-  if (!checkState_(STATE.LOCKED, '解除鎖定')) return;
-  const ok = transition_(STATE.LOCKED, STATE.CLOSED, '解除鎖定', () => {
+  const bad = stateError_(STATE.LOCKED, '解除鎖定');
+  if (bad) return bad;
+  const t = transition_(STATE.LOCKED, STATE.CLOSED, '解除鎖定', () => {
     sheet_(SHEET.PRIZES).getProtections(SpreadsheetApp.ProtectionType.SHEET)
       .filter(p => p.getDescription().indexOf('摸彩系統') === 0)
       .forEach(p => p.remove());
@@ -161,17 +207,21 @@ function menuUnlock() {
     sysSet_('獎項鎖定後變更', '');
     clearBelowHeader_(SHEET.PRIZES, PZ.STATUS, 1);
   });
-  if (ok) ui.alert('已解除鎖定', '回到「已截止」。可以修改人員與獎項，改完再按「鎖定名單」。', ui.ButtonSet.OK);
+  if (!t.ok) return t;
+  return { ok: true, title: '已解除鎖定', message: '回到「已截止」。可以修改人員與獎項，改完再按「鎖定名單」。' };
 }
 
+// ── 整理得獎名單 ─────────────────────────────────────
+
 function menuSortWinners() {
+  showResult_(sortWinners_());
+}
+
+function sortWinners_() {
   const t0 = Date.now();
   const sh = sheet_(SHEET.WINNERS);
   const last = sh.getLastRow();
-  if (last < 3) {
-    SpreadsheetApp.getUi().alert('得獎名單少於兩筆，不需要整理。');
-    return;
-  }
+  if (last < 3) return { ok: true, title: '不需要整理', message: '得獎名單少於兩筆，不需要整理。' };
   const order = {};
   readPrizes_().forEach(p => { order[p.name] = p.sort; });
   const lock = LockService.getScriptLock();
@@ -190,52 +240,56 @@ function menuSortWinners() {
   } finally {
     lock.releaseLock();
   }
-  SpreadsheetApp.getUi().alert('已整理', '依獎項排序，作廢的排在各獎項最後。可以直接按 Ctrl+P 列印。', SpreadsheetApp.getUi().ButtonSet.OK);
+  return {
+    ok: true, title: '已整理',
+    message: '依獎項排序，作廢的排在各獎項最後。' + (CALLER.web ? '到 Sheet 的「得獎名單」分頁按 Ctrl+P 就能列印。' : '可以直接按 Ctrl+P 列印。'),
+  };
 }
+
+// ── 結束活動 ─────────────────────────────────────────
 
 function menuEnd() {
   const ui = SpreadsheetApp.getUi();
-  if (!checkState_(STATE.DRAWING, '結束活動')) return;
+  const bad = stateError_(STATE.DRAWING, '結束活動');
+  if (bad) { showResult_(bad); return; }
   const r = ui.alert('確定要結束活動？',
     '結束後：報到頁顯示「活動已結束」、所有公開 API 不再回傳資料、前台專屬連結失效。\n這個動作不能復原。', ui.ButtonSet.YES_NO);
   if (r !== ui.Button.YES) return;
-  const ok = transition_(STATE.DRAWING, STATE.ENDED, '結束活動', () => {
+  showResult_(endEvent_());
+}
+
+function endEvent_() {
+  const bad = stateError_(STATE.DRAWING, '結束活動');
+  if (bad) return bad;
+  const t = transition_(STATE.DRAWING, STATE.ENDED, '結束活動', () => {
     PropertiesService.getScriptProperties().deleteProperty('STAGE_KEY');
   });
-  if (ok) ui.alert('活動已結束', '列印前請先按「整理得獎名單」。', ui.ButtonSet.OK);
+  if (!t.ok) return t;
+  return { ok: true, title: '活動已結束', message: '列印前請先按「整理得獎名單」。' };
 }
 
-// 狀態不對時用白話說明下一步，回傳是否可以繼續
-function checkState_(expected, actionName) {
-  const state = currentState_();
-  if (state === expected) return true;
-  SpreadsheetApp.getUi().alert('現在不能「' + actionName + '」',
-    '目前狀態是「' + state + '」。\n下一步請按：' + NEXT_STEP[state], SpreadsheetApp.getUi().ButtonSet.OK);
-  return false;
-}
+// ── 共用 ────────────────────────────────────────────
 
+// 切換狀態；等鎖期間狀態被別人改掉就不執行
 function transition_(from, to, actionName, extra) {
   const t0 = Date.now();
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
-  let changed = '';
   try {
     if (currentState_() !== from) {
-      changed = currentState_();
-      return false;
+      return { ok: false, code: 'changed', title: '這次沒有執行', message: '狀態已經被別人改成「' + currentState_() + '」，這次沒有執行。' };
     }
     if (extra) extra();
     sysSet_('系統狀態', to);
     SpreadsheetApp.flush();
     invalidateConfig_();
     log_(actionName, true, Date.now() - t0, from + ' → ' + to);
-    return true;
+    return { ok: true };
   } catch (err) {
     log_(actionName, false, Date.now() - t0, '', '', err);
     throw err;
   } finally {
     lock.releaseLock();
-    if (changed) SpreadsheetApp.getUi().alert('狀態已經被別人改成「' + changed + '」，這次沒有執行。');
   }
 }
 

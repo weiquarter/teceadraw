@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>摸彩系統 後台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Nunito:wght@700;800&display=swap">
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="tag">摸彩系統 後台</span>
+    <h1 id="title">載入中…</h1>
+  </div>
+  <div class="top-right">
+    <span class="conn" id="conn"><i></i><span>連線中…</span></span>
+    <a class="link" id="sheetLink" target="_blank" rel="noopener" hidden>開啟 Sheet</a>
+    <button type="button" class="chip" id="who" title="切換操作者名字">操作者：—</button>
+  </div>
+</header>
+
+<div class="block" id="block" hidden></div>
+
+<main id="app" hidden>
+  <section class="flow card">
+    <ol class="steps" id="steps"></ol>
+    <div class="flow-main">
+      <div class="flow-text">
+        <div class="now">目前：<b id="stateText">—</b></div>
+        <div class="hint" id="flowHint"></div>
+      </div>
+      <div class="flow-btns" id="flowBtns"></div>
+    </div>
+  </section>
+
+  <div class="alerts" id="alerts"></div>
+
+  <div class="grid">
+    <section class="card people">
+      <div class="card-head">
+        <h2>人員</h2>
+        <button type="button" class="btn" id="addPerson">＋ 現場新增</button>
+      </div>
+      <form class="search" id="searchForm" autocomplete="off">
+        <input id="q" type="search" placeholder="輸入工號、姓名或單位" spellcheck="false" autocapitalize="characters" aria-label="搜尋人員">
+        <button type="submit" class="btn primary">搜尋</button>
+      </form>
+      <p class="muted small">輸入完整工號按 Enter，會直接幫他補報到。</p>
+      <p class="note" id="peopleNote" hidden></p>
+      <div id="results" class="results"><p class="empty">搜尋後在這裡顯示，可以補報到、取消報到、移除或恢復。</p></div>
+    </section>
+
+    <div class="side">
+      <section class="card stats">
+        <h2>報到統計</h2>
+        <div class="nums">
+          <div><span>已報到</span><b id="sChecked">—</b></div>
+          <div><span>總人數</span><b id="sTotal">—</b></div>
+          <div><span>有抽獎資格且已報到</span><b id="sEligible">—</b></div>
+        </div>
+        <div class="snap" id="snap"></div>
+      </section>
+
+      <section class="card prizes">
+        <div class="card-head">
+          <h2>獎項</h2>
+          <button type="button" class="btn" id="addPrize">＋ 新增獎項</button>
+        </div>
+        <label class="next">
+          <span>下一個要抽的獎項</span>
+          <select id="nextPrize"></select>
+        </label>
+        <p class="muted small">前台回到主頁時生效。</p>
+        <p class="note" id="prizeNote" hidden></p>
+        <table class="ptable">
+          <thead><tr><th>排序</th><th>獎項</th><th>數量</th><th>抽法</th><th>狀態</th></tr></thead>
+          <tbody id="prizeRows"></tbody>
+        </table>
+      </section>
+
+      <section class="card stagecard">
+        <div class="card-head">
+          <h2>前台監看</h2>
+        </div>
+        <dl class="kv" id="stageInfo"></dl>
+        <div class="row-btns">
+          <button type="button" class="btn" id="forceHome">強制前台回主頁</button>
+          <button type="button" class="btn" id="forceSwitch">強制切換前台</button>
+        </div>
+      </section>
+
+      <section class="card checks">
+        <div class="card-head">
+          <h2>資料檢查結果</h2>
+          <button type="button" class="btn" id="runCheck">執行資料檢查</button>
+        </div>
+        <p class="muted small" id="checkTitle"></p>
+        <ul class="issues" id="issues"></ul>
+      </section>
+
+      <details class="card adv">
+        <summary>進階（彩排用）</summary>
+        <div class="row-btns">
+          <button type="button" class="btn" id="simulate">模擬全員報到</button>
+          <button type="button" class="btn danger" id="clearData">清除資料</button>
+        </div>
+        <p class="muted small">清除資料會清掉報到時間、得獎名單、前台狀態與名單快照，系統回到「準備中」；人員名單、獎項、設定不會清。</p>
+      </details>
+    </div>
+  </div>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlgForm">
+    <h3 id="dlgTitle"></h3>
+    <div id="dlgBody"></div>
+    <p class="err" id="dlgErr" hidden></p>
+    <div class="dlg-btns" id="dlgBtns"></div>
+  </form>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="admin.js"></script>
+</body>
+</html>

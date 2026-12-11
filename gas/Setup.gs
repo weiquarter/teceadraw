@@ -1,4 +1,4 @@
-/** 活動前與進階：建立範本結構與控制台、初始化（資料夾＋部署檢查）、產生連結、資料檢查、模擬全員報到、清除資料、重新產生前台連結。 */
+/** 活動前與進階：建立範本結構與控制台、初始化（資料夾＋部署檢查）、產生連結、資料檢查、模擬全員報到、清除資料、重新產生前台與後台連結。 */
 
 function settingRows_() {
   return [
@@ -65,6 +65,17 @@ function migratePrizeColumns_() {
   return true;
 }
 
+// 舊版 Log 分頁沒有「操作者」欄：補上標題
+function migrateLogHeader_() {
+  const sh = SpreadsheetApp.getActive().getSheetByName(SHEET.LOG);
+  if (!sh) return false;
+  const col = LOG_HEADERS.length;
+  if (String(sh.getRange(1, col).getValue()).trim() === LOG_HEADERS[col - 1]) return false;
+  sh.getRange(1, col).setValue(LOG_HEADERS[col - 1]).setFontWeight('bold').setBackground('#F3E7EA');
+  sh.setColumnWidth(col, 160);
+  return true;
+}
+
 // 在 Apps Script 編輯器手動執行，建立範本 Sheet 的所有分頁；已存在的分頁不會動，控制台每次都重建
 function setupTemplate() {
   const ss = SpreadsheetApp.getActive();
@@ -122,6 +133,7 @@ function setupTemplate() {
     sh.getRange('A2:A').setNumberFormat('yyyy/mm/dd hh:mm:ss');
     sh.getRange('E2:E').setNumberFormat('@');
   });
+  if (migrateLogHeader_()) created.push('Log 分頁（加上操作者欄）');
   make(SHEET.SYSTEM, ['項目', '值'], sh => {
     sh.getRange(2, 1, 4, 2).setValues([['系統狀態', STATE.PREP], ['部署ID', ''], ['素材資料夾ID', ''], ['備份資料夾ID', '']]);
     sh.hideSheet();
@@ -328,18 +340,28 @@ function menuLinks() {
   const t = HtmlService.createTemplateFromFile('LinksDialog');
   t.checkinUrl = base + '/checkin/?e=' + encodeURIComponent(id);
   t.stageUrl = base + '/stage/?e=' + encodeURIComponent(id) + '&k=' + encodeURIComponent(stageKey_());
+  t.adminUrl = base + '/admin/?e=' + encodeURIComponent(id) + '&k=' + encodeURIComponent(adminKey_());
   t.title = String(readKeyValue_(SHEET.SETTINGS)['活動名稱'] || '');
   const chk = checkDeployment_(id);
   t.warning = chk.ok ? (chk.warn || '') : '⚠️ ' + chk.message + '\n連結可能無法使用，請先重新執行「活動前 › 初始化」。';
-  SpreadsheetApp.getUi().showModalDialog(t.evaluate().setWidth(620).setHeight(640), '產生連結');
+  SpreadsheetApp.getUi().showModalDialog(t.evaluate().setWidth(620).setHeight(760), '產生連結');
 }
 
 function stageKey_() {
+  return propKey_('STAGE_KEY');
+}
+
+function adminKey_() {
+  return propKey_('ADMIN_KEY');
+}
+
+// Script Properties 裡的隨機金鑰，沒有就產生一組
+function propKey_(name) {
   const props = PropertiesService.getScriptProperties();
-  let key = props.getProperty('STAGE_KEY');
+  let key = props.getProperty(name);
   if (!key) {
     key = Utilities.getUuid().replace(/-/g, '');
-    props.setProperty('STAGE_KEY', key);
+    props.setProperty(name, key);
   }
   return key;
 }
@@ -392,9 +414,16 @@ function clearDataConfirmed(text, backup) {
 
 function menuSimulateCheckin() {
   const ui = SpreadsheetApp.getUi();
-  if (!checkState_(STATE.OPEN, '模擬全員報到')) return;
+  const bad = stateError_(STATE.OPEN, '模擬全員報到');
+  if (bad) { showResult_(bad); return; }
   const r = ui.alert('模擬全員報到', '會把所有「可否摸彩＝是」、不是「移除」、還沒報到的人填上目前時間。\n只用在彩排與壓測，正式活動不要按。', ui.ButtonSet.OK_CANCEL);
   if (r !== ui.Button.OK) return;
+  showResult_(simulateCheckin_());
+}
+
+function simulateCheckin_() {
+  const bad = stateError_(STATE.OPEN, '模擬全員報到');
+  if (bad) return bad;
   const t0 = Date.now();
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -419,7 +448,7 @@ function menuSimulateCheckin() {
   } finally {
     lock.releaseLock();
   }
-  ui.alert('已模擬報到', '填入 ' + n + ' 人的報到時間。', ui.ButtonSet.OK);
+  return { ok: true, title: '已模擬報到', message: '填入 ' + n + ' 人的報到時間。' };
 }
 
 function menuRegenStageKey() {
@@ -432,13 +461,30 @@ function menuRegenStageKey() {
   menuLinks();
 }
 
+function menuRegenAdminKey() {
+  const ui = SpreadsheetApp.getUi();
+  const r = ui.alert('重新產生後台連結？', '舊的後台連結會立刻失效，正在用後台網頁的人要改開新連結。', ui.ButtonSet.YES_NO);
+  if (r !== ui.Button.YES) return;
+  PropertiesService.getScriptProperties().deleteProperty('ADMIN_KEY');
+  adminKey_();
+  log_('重新產生後台連結', true, null, '');
+  menuLinks();
+}
+
 // ── 資料檢查 ─────────────────────────────────────────
 
 function menuDataCheck() {
+  showResult_(dataCheck_());
+}
+
+function dataCheck_() {
   const issues = runChecks_({ people: true, prizes: true });
   writeCheckResults_('資料檢查', issues);
   log_('資料檢查', true, null, issues.length + ' 個項目');
-  SpreadsheetApp.getUi().alert('資料檢查完成', checkSummary_(issues, '資料檢查') + '\n\n詳細內容在控制台右側的「資料檢查結果」。', SpreadsheetApp.getUi().ButtonSet.OK);
+  return {
+    ok: true, title: '資料檢查完成', issues: issues,
+    message: checkSummary_(issues, '資料檢查') + '\n\n詳細內容在' + (CALLER.web ? '「資料檢查結果」。' : '控制台右側的「資料檢查結果」。'),
+  };
 }
 
 // 回傳問題清單：{ level: 錯誤／提醒, item, detail, blocksLock }

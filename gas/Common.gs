@@ -2,7 +2,7 @@
 
 const API_VERSION = 1;
 // 每次推送新程式就加一，用來判斷部署是不是最新版本
-const BUILD = 13;
+const BUILD = 14;
 
 const SHEET = {
   CONSOLE: '控制台',
@@ -35,6 +35,16 @@ const NEXT_STEP = {
   '已結束': '（活動已結束）',
 };
 
+// 後台網頁顯示的下一步（不寫選單路徑）
+const NEXT_ACTION = {
+  '準備中': '開始報到',
+  '報到中': '截止報到',
+  '已截止': '鎖定名單',
+  '已鎖定': '前台開始抽獎',
+  '抽獎中': '全部抽完後結束活動',
+  '已結束': '（活動已結束）',
+};
+
 const PEOPLE_HEADERS = ['縣市', '部門', '單位', '工號', '姓名', '可否摸彩', '登錄狀態', '報到時間', '中獎獎項'];
 const PC = { UNIT: 3, ID: 4, NAME: 5, ELIGIBLE: 6, REG: 7, TIME: 8, PRIZE: 9 };
 
@@ -43,7 +53,7 @@ const PZ = { SORT: 1, NAME: 2, DESC: 3, QTY: 4, PHOTO: 5, MODE: 6, STATUS: 7 };
 // 設定分頁裡的圖片檔名欄位 → 前台用途
 const IMAGE_SETTINGS = { home: '圖片_主頁背景', prize: '圖片_獎項頁背景', draw: '圖片_抽獎頁背景', logo: '圖片_Logo' };
 const WINNER_HEADERS = ['時間', '獎項', '名額序號', '單位', '工號', '姓名', '狀態', '備註'];
-const LOG_HEADERS = ['時間', 'API／動作', '結果', '耗時（毫秒）', '對象', '前台代號', '錯誤訊息'];
+const LOG_HEADERS = ['時間', 'API／動作', '結果', '耗時（毫秒）', '對象', '前台代號', '錯誤訊息', '操作者'];
 
 const SNAPSHOT_HEADERS = ['工號', '單位', '姓名', '顯示名稱'];
 const STAGE_STATUS_KEYS = ['前台代號', '目前獎項', '目前頁面', '待同步筆數', '最後回報時間'];
@@ -63,6 +73,9 @@ const TEXT_KEYS = {
 };
 
 const DEFAULT_PAGES_BASE = 'https://weiquarter.github.io/teceadraw';
+
+// 這次執行的來源：後台網頁的請求會在 apiAdmin_ 設定，選單執行時維持預設
+const CALLER = { web: false, operator: '' };
 
 function sheet_(name) {
   const sh = SpreadsheetApp.getActive().getSheetByName(name);
@@ -151,6 +164,7 @@ function log_(action, ok, ms, target, stageCode, err) {
       new Date(), action, ok ? '成功' : '失敗', ms == null ? '' : ms,
       target == null ? '' : String(target), stageCode || '',
       err ? String(err.message || err) : '',
+      CALLER.web ? '後台網頁：' + CALLER.operator : '',
     ]);
   } catch (e) {
     console.error('寫入 Log 失敗', e);
@@ -187,6 +201,16 @@ function sheetHash_() {
 function hash_(text, n) {
   const d = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8);
   return d.slice(0, n).map(b => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
+}
+
+// 狀態不對時的說明，選單與後台網頁共用；狀態正確回傳 null
+function stateError_(expected, actionName) {
+  const state = currentState_();
+  if (state === expected) return null;
+  return {
+    ok: false, code: 'badState', title: '現在不能「' + actionName + '」',
+    message: '目前狀態是「' + state + '」。\n下一步：' + (CALLER.web ? NEXT_ACTION : NEXT_STEP)[state],
+  };
 }
 
 function include_(file) {
