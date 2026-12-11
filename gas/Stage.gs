@@ -257,13 +257,16 @@ function applyOps_(ops, prizes, code, state) {
   }
 }
 
-// ── 後台選單：強制回主頁、強制切換 ─────────────────────
+// ── 強制回主頁、強制切換（選單與後台網頁共用）──────────
 
 function menuForceHome() {
-  const ui = SpreadsheetApp.getUi();
+  showResult_(forceHome_());
+}
+
+function forceHome_() {
   stageSheet_().getRange(ST.FORCE_HOME, 2).setValue(new Date());
   log_('強制前台回主頁', true, null, '');
-  ui.alert('已送出', '前台下一次回報時（約 5 秒內）會回到主頁。\n前台斷線時收不到，控制台「最後回報時間」會變紅。', ui.ButtonSet.OK);
+  return { ok: true, title: '已送出', message: '前台下一次回報時（約 5 秒內）會回到主頁。\n前台斷線時收不到，' + (CALLER.web ? '「最後回報」' : '控制台「最後回報時間」') + '會變紅。' };
 }
 
 function menuForceSwitch() {
@@ -271,13 +274,26 @@ function menuForceSwitch() {
   const r = ui.prompt('強制切換前台', '請輸入新前台畫面上顯示的 4 位數接手代號：', ui.ButtonSet.OK_CANCEL);
   if (r.getSelectedButton() !== ui.Button.OK) return;
   const code = r.getResponseText().trim();
-  if (!/^\d{4}$/.test(code)) { ui.alert('代號要是 4 位數字。'); return; }
+  let res = forceSwitch_(code, false);
+  if (res.code === 'needConfirm') {
+    const c = ui.alert(res.title, res.message + '\n\n確定要切換嗎？', ui.ButtonSet.YES_NO);
+    if (c !== ui.Button.YES) return;
+    res = forceSwitch_(code, true);
+  }
+  showResult_(res);
+}
+
+// confirmed 為 false 時，原前台還有待同步結果就先回傳 needConfirm
+function forceSwitch_(code, confirmed) {
+  code = String(code || '').trim();
+  if (!/^\d{4}$/.test(code)) return { ok: false, code: 'badCode', title: '代號不對', message: '代號要是 4 位數字。' };
   const vals = stageValues_();
   const pending = Number(vals[ST.PENDING - 1]) || 0;
-  if (vals[ST.ACTIVE - 1] && String(vals[ST.ACTIVE - 1]) !== code && pending > 0) {
-    const c = ui.alert('原前台還有待同步的結果',
-      '原前台（' + vals[ST.ACTIVE - 1] + '）最後回報時有 ' + pending + ' 筆還沒寫進 Sheet。\n切換後這些結果會被拒絕，要靠台下看到的結果人工補登。\n\n確定要切換嗎？', ui.ButtonSet.YES_NO);
-    if (c !== ui.Button.YES) return;
+  if (!confirmed && vals[ST.ACTIVE - 1] && String(vals[ST.ACTIVE - 1]) !== code && pending > 0) {
+    return {
+      ok: false, code: 'needConfirm', title: '原前台還有待同步的結果',
+      message: '原前台（' + vals[ST.ACTIVE - 1] + '）最後回報時有 ' + pending + ' 筆還沒寫進 Sheet。\n切換後這些結果會被拒絕，要靠台下看到的結果人工補登。',
+    };
   }
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -287,5 +303,5 @@ function menuForceSwitch() {
     lock.releaseLock();
   }
   log_('強制切換前台', true, null, (vals[ST.ACTIVE - 1] || '（無）') + ' → ' + code, code);
-  ui.alert('已切換', '代號 ' + code + ' 的前台會在幾秒內接手，並從 Sheet 恢復進度。', ui.ButtonSet.OK);
+  return { ok: true, title: '已切換', message: '代號 ' + code + ' 的前台會在幾秒內接手，並從 Sheet 恢復進度。' };
 }

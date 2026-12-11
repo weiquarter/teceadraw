@@ -31,6 +31,10 @@
   <div class="url"><input id="st" readonly value="<?= stageUrl ?>"><button type="button" data-copy="st">複製</button></div>
   <div class="warn">這個連結內含前台金鑰，拿到的人就能操作抽獎畫面。請不要貼到群組或公開的地方；懷疑外流時用「進階 › 重新產生前台連結」讓舊連結失效。</div>
 
+  <h3>後台專屬連結（只給後台操作員）</h3>
+  <div class="url"><input id="ad" readonly value="<?= adminUrl ?>"><button type="button" data-copy="ad">複製</button></div>
+  <div class="warn">用瀏覽器操作報到、人員、獎項與流程，不用打開 Sheet。連結內含後台金鑰，請只給後台操作員；懷疑外流時用「進階 › 重新產生後台連結」讓舊連結失效。</div>
+
 <script>
   document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => {
     const el = document.getElementById(b.dataset.copy);
