@@ -214,14 +214,6 @@ function personBlock(needsCheckin) {
   return '';
 }
 
-function prizeBlock() {
-  const st = S.state;
-  if (st === '已鎖定') return '已鎖定名單，要先「解除鎖定」才能改獎項。';
-  if (st === '抽獎中') return '已開始抽獎，獎項不能再改。';
-  if (st === '已結束') return '活動已結束。';
-  return '';
-}
-
 function render() {
   $('app').hidden = false;
   $('title').textContent = S.title || '（未設定活動名稱）';
@@ -392,12 +384,6 @@ function renderStats() {
 }
 
 function renderPrizes() {
-  const pb = prizeBlock();
-  $('prizeNote').hidden = !pb;
-  $('prizeNote').textContent = pb;
-  $('addPrize').disabled = !!pb;
-  $('addPrize').title = pb;
-
   const sel = $('nextPrize');
   if (document.activeElement !== sel) {
     const undone = S.prizes.filter(p => p.name && p.status !== '已完成');
@@ -414,14 +400,10 @@ function renderPrizes() {
   }
 
   const next = S.nextPrize || S.defaultNext;
-  const editing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#prizeRows');
-  if (editing) return;
   $('prizeRows').innerHTML = S.prizes.map(p => {
     const status = p.status || (S.snapshot.locked ? '未抽' : '—');
     const drawn = p.drawn != null && p.drawn > 0 && p.status !== '已完成' ? '（已抽 ' + p.drawn + '）' : '';
-    const qty = pb
-      ? '<span class="n">' + esc(p.qty) + '</span>'
-      : '<span class="qty"><input type="number" min="1" max="10" value="' + esc(p.qty) + '" data-sort="' + esc(p.sort) + '" data-old="' + esc(p.qty) + '" aria-label="' + esc(p.name) + ' 數量"><button type="button" class="btn sm" data-save="' + esc(p.sort) + '" hidden>儲存</button></span>';
+    const qty = esc(p.qty);
     return '<tr class="' + (p.status === '已完成' ? 'done' : '') + (p.name === next && p.status !== '已完成' ? ' isnext' : '') + '">' +
       '<td class="n">' + esc(p.sort) + '</td><td class="pname">' + esc(p.name) + (p.desc ? '<div class="muted small">' + esc(p.desc) + '</div>' : '') + '</td>' +
       '<td class="n">' + qty + '</td><td class="nowrap">' + esc(p.mode) + '</td><td class="nowrap">' + esc(status) + esc(drawn) + '</td></tr>';
@@ -599,39 +581,6 @@ async function addPerson() {
   }
 }
 
-// ── 獎項 ────────────────────────────────────────────
-
-async function saveQty(sort) {
-  const input = document.querySelector('#prizeRows input[data-sort="' + CSS.escape(sort) + '"]');
-  const btn = document.querySelector('#prizeRows button[data-save="' + CSS.escape(sort) + '"]');
-  const r = await act(btn, 'prize', { sort, qty: Number(input.value) });
-  if (r && r.ok) toast(r.message); else if (r) { showResult(r); input.value = input.dataset.old; }
-  btn.hidden = true;
-  input.blur();
-  renderPrizes();
-}
-
-async function addPrize() {
-  const v = await dialog({
-    title: '新增獎項（加碼）',
-    html: '<label class="field"><span>獎項名稱 *</span><input type="text" id="pName"></label>' +
-      '<label class="field"><span>獎項說明（選填）</span><input type="text" id="pDesc"></label>' +
-      '<div class="two"><label class="field"><span>數量 *（1～10）</span><input type="number" id="pQty" min="1" max="10" value="1"></label>' +
-      '<label class="field"><span>抽法 *</span><select id="pMode"><option>一次抽完</option><option>逐個抽出</option></select></label></div>' +
-      '<p class="muted small">會排在目前最後一個獎項之後。要放獎品照片，請到素材資料夾放檔案，再到 Sheet 填照片檔名。</p>',
-    buttons: [{ label: '取消', value: false }, { label: '新增', value: true, primary: true }],
-    validate: () => {
-      if (!$('pName').value.trim()) return '要填獎項名稱';
-      const n = Number($('pQty').value);
-      if (!(n >= 1 && n <= 10 && Math.floor(n) === n)) return '數量要是 1～10 的整數，超過 10 份請拆成兩個獎項';
-      return '';
-    },
-    focus: 'pName',
-  });
-  if (!v) return;
-  showResult(await act($('addPrize'), 'addPrize', { name: $('pName').value, desc: $('pDesc').value, qty: Number($('pQty').value), mode: $('pMode').value }));
-}
-
 // ── 前台 ────────────────────────────────────────────
 
 async function forceSwitch(btn) {
@@ -684,7 +633,6 @@ function bind() {
     });
   });
   $('addPerson').onclick = addPerson;
-  $('addPrize').onclick = addPrize;
   $('nextPrize').onchange = async e => {
     const opt = e.target.selectedOptions[0];
     const name = opt && e.target.value ? opt.dataset.name : '';
@@ -692,21 +640,6 @@ function bind() {
     if (r) showResult(r);
     e.target.blur();
   };
-  $('prizeRows').addEventListener('input', e => {
-    const input = e.target.closest('input[data-sort]');
-    if (!input) return;
-    const btn = document.querySelector('#prizeRows button[data-save="' + CSS.escape(input.dataset.sort) + '"]');
-    btn.hidden = input.value === input.dataset.old;
-  });
-  $('prizeRows').addEventListener('keydown', e => {
-    const input = e.target.closest('input[data-sort]');
-    if (input && e.key === 'Enter') { e.preventDefault(); saveQty(input.dataset.sort); }
-    if (input && e.key === 'Escape') { input.value = input.dataset.old; input.blur(); renderPrizes(); }
-  });
-  $('prizeRows').addEventListener('click', e => {
-    const b = e.target.closest('button[data-save]');
-    if (b) saveQty(b.dataset.save);
-  });
   $('forceHome').onclick = async e => {
     const btn = e.currentTarget;
     if (await confirmBox('強制前台回主頁？', '前台下一次回報時（約 5 秒內）會回到主頁。', '送出')) showResult(await act(btn, 'stage', { act: 'home' }));

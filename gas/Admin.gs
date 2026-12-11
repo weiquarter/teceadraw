@@ -1,4 +1,4 @@
-/** 後台網頁 API：用後台金鑰驗證後，處理狀態總覽（含下一步檢查）、人員搜尋與操作、獎項、流程與前台控制；Sheet 專用的動作一律拒絕。 */
+/** 後台網頁 API：用後台金鑰驗證後，處理狀態總覽（含下一步檢查）、人員搜尋與操作、下一個獎項、流程與前台控制；Sheet 專用的動作一律拒絕。 */
 
 // 控制台分頁 B 欄的列號
 const CON_ROW = { CHECKED: 7, TOTAL: 8, ELIGIBLE: 9, NEXT_PRIZE: 17, ERRORS: 28 };
@@ -13,8 +13,8 @@ function adminOps_() {
     search: adminSearch_,
     person: adminPerson_,
     addPerson: adminAddPerson_,
-    prize: adminPrize_,
-    addPrize: adminAddPrize_,
+    prize: sheetOnly_,
+    addPrize: sheetOnly_,
     nextPrize: adminNextPrize_,
     flow: adminFlow_,
     stage: adminStage_,
@@ -157,9 +157,9 @@ function lockPrecheck_() {
 
 function lockFix_(item) {
   if (item === '工號重複') return '到 Sheet「人員」分頁找出這幾列，修正打錯的工號，或把多出來的那一列登錄狀態改成「移除」';
-  if (item === '獎項資料有誤') return '到 Sheet「獎項」分頁修正；數量也可以在下方獎項區塊改';
-  if (item === '獎項分頁沒有任何獎項') return '在下方獎項區塊按「新增獎項」，或到 Sheet「獎項」分頁填寫';
-  if (item.indexOf('獎項總份數超過') === 0) return '在下方獎項區塊減少數量，或幫漏報到的人補報到';
+  if (item === '獎項資料有誤') return '到 Sheet「獎項」分頁修正';
+  if (item === '獎項分頁沒有任何獎項') return '到 Sheet「獎項」分頁填寫獎項';
+  if (item.indexOf('獎項總份數超過') === 0) return '到 Sheet「獎項」分頁減少數量，或幫漏報到的人補報到';
   return '詳細內容在「資料檢查結果」，請找系統管理者';
 }
 
@@ -183,18 +183,20 @@ function readPeopleRows_() {
   const sh = sheet_(SHEET.PEOPLE);
   const last = sh.getLastRow();
   if (last < 2) return [];
-  const props = PropertiesService.getScriptProperties();
+  // 待寫入的報到一次讀完，不要每個人各讀一次（800 人會花上幾十秒）
+  const all = PropertiesService.getScriptProperties().getProperties();
   return sh.getRange(2, 1, last - 1, PEOPLE_HEADERS.length).getDisplayValues()
-    .map((r, i) => personOf_(r, i + 2, props))
+    .map((r, i) => personOf_(r, i + 2, all))
     .filter(p => p.id || p.name);
 }
 
-function personOf_(r, row, props) {
+// pending：Script Properties 的內容（整包），或沒傳時只查這一個人
+function personOf_(r, row, pending) {
   const id = normId(r[PC.ID - 1]);
   let time = hhmm_(r[PC.TIME - 1]);
   if (!time && id) {
-    const pending = props.getProperty(PENDING + id);
-    if (pending) time = Utilities.formatDate(new Date(Number(pending)), 'Asia/Taipei', 'HH:mm');
+    const at = pending ? pending[PENDING + id] : PropertiesService.getScriptProperties().getProperty(PENDING + id);
+    if (at) time = Utilities.formatDate(new Date(Number(at)), 'Asia/Taipei', 'HH:mm');
   }
   return {
     row: row, county: String(r[0]).trim(), dept: String(r[1]).trim(),
@@ -246,7 +248,7 @@ function adminPerson_(p) {
     const sh = sheet_(SHEET.PEOPLE);
     row = findPersonRow_(sh, id);
     if (row < 0) return { ok: false, message: '人員分頁找不到工號 ' + id };
-    const cur = personOf_(sh.getRange(row, 1, 1, PEOPLE_HEADERS.length).getDisplayValues()[0], row, PropertiesService.getScriptProperties());
+    const cur = personOf_(sh.getRange(row, 1, 1, PEOPLE_HEADERS.length).getDisplayValues()[0], row);
     const who = cur.unit + ' ' + cur.name + '（' + id + '）';
 
     if (act === 'checkin') {
@@ -277,7 +279,7 @@ function adminPerson_(p) {
     lock.releaseLock();
   }
   const sh = sheet_(SHEET.PEOPLE);
-  return { ok: true, message: message, person: personOf_(sh.getRange(row, 1, 1, PEOPLE_HEADERS.length).getDisplayValues()[0], row, PropertiesService.getScriptProperties()) };
+  return { ok: true, message: message, person: personOf_(sh.getRange(row, 1, 1, PEOPLE_HEADERS.length).getDisplayValues()[0], row) };
 }
 
 // 依工號找列，有重複時用第一列（跟報到頁一樣）
@@ -321,75 +323,11 @@ function adminAddPerson_(p) {
     markPeopleDirty_();
     clearLockCheck_();
     log_('現場新增', true, Date.now() - t0, v.id + (v.checkin ? '（同時報到）' : ''));
-    const person = personOf_(sh.getRange(row, 1, 1, PEOPLE_HEADERS.length).getDisplayValues()[0], row, PropertiesService.getScriptProperties());
+    const person = personOf_(sh.getRange(row, 1, 1, PEOPLE_HEADERS.length).getDisplayValues()[0], row);
     return {
       ok: true, person: person,
       message: '已新增 ' + v.unit + ' ' + v.name + '（' + v.id + '）' + (v.checkin ? '，並完成報到。' : '。請他自己掃 QR code 報到。'),
     };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-// ── 獎項 ────────────────────────────────────────────
-
-function prizeBlock_(state) {
-  if (state === STATE.LOCKED) return '已鎖定名單，要先「解除鎖定」才能改獎項。';
-  if (state === STATE.DRAWING) return '已開始抽獎，獎項不能再改。';
-  if (state === STATE.ENDED) return '活動已結束。';
-  return '';
-}
-
-function validQty_(q) {
-  const n = Number(q);
-  return n >= 1 && n <= 10 && Math.floor(n) === n ? n : 0;
-}
-
-// 改數量，用排序找獎項（獎項名稱可能重複）
-function adminPrize_(p) {
-  const qty = validQty_(p.qty);
-  if (!qty) return { ok: false, message: '數量要是 1～10 的整數，超過 10 份請拆成兩個獎項。' };
-  const lock = LockService.getScriptLock();
-  lock.waitLock(25000);
-  try {
-    const why = prizeBlock_(currentState_());
-    if (why) return { ok: false, code: 'badState', message: why };
-    const prize = readPrizes_().filter(x => String(x.sort) === String(p.sort))[0];
-    if (!prize) return { ok: false, message: '找不到排序 ' + p.sort + ' 的獎項，可能已經在 Sheet 被改過，請重新整理。' };
-    if (prize.qty === qty) return { ok: true, message: '數量沒有變。' };
-    sheet_(SHEET.PRIZES).getRange(prize.row, PZ.QTY).setValue(qty);
-    SpreadsheetApp.flush();
-    clearLockCheck_();
-    log_('修改獎項數量', true, null, prize.name + '：' + prize.qty + ' → ' + qty);
-    return { ok: true, message: '「' + prize.name + '」數量改成 ' + qty + ' 份。' };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-// 新增獎項，排在目前最後一個之後
-function adminAddPrize_(p) {
-  const name = String(p.name || '').trim();
-  const desc = String(p.desc || '').trim();
-  const mode = String(p.mode || '').trim();
-  const qty = validQty_(p.qty);
-  if (!name) return { ok: false, message: '要填獎項名稱。' };
-  if (!qty) return { ok: false, message: '數量要是 1～10 的整數，超過 10 份請拆成兩個獎項。' };
-  if (PRIZE_MODES.indexOf(mode) < 0) return { ok: false, message: '抽法要選「一次抽完」或「逐個抽出」。' };
-  const lock = LockService.getScriptLock();
-  lock.waitLock(25000);
-  try {
-    const why = prizeBlock_(currentState_());
-    if (why) return { ok: false, code: 'badState', message: why };
-    const prizes = readPrizes_();
-    if (prizes.some(x => x.name === name)) return { ok: false, message: '已經有叫「' + name + '」的獎項，請換一個名稱。' };
-    const sort = prizes.reduce((m, x) => (typeof x.sort === 'number' && x.sort > m ? x.sort : m), 0) + 1;
-    const sh = sheet_(SHEET.PRIZES);
-    sh.getRange(sh.getLastRow() + 1, 1, 1, PRIZE_HEADERS.length).setValues([[sort, name, desc, qty, '', mode, '']]);
-    SpreadsheetApp.flush();
-    clearLockCheck_();
-    log_('新增獎項', true, null, name + '（' + qty + ' 份）');
-    return { ok: true, message: '已新增「' + name + '」' + qty + ' 份，排序 ' + sort + '。要放獎品照片請到素材資料夾，再到 Sheet 填照片檔名。' };
   } finally {
     lock.releaseLock();
   }
