@@ -158,6 +158,7 @@ function record(op) {
 }
 function canWrite() {
   if (U.blocked) return false;
+  if (U.sysState === '已結束') { toast('活動已結束'); return false; }
   if (M.prizeChanged) { toast('獎項在鎖定後被修改，不能抽獎。請後台解除鎖定後重新鎖定。', 4000); return false; }
   if (M.versionMismatch) { toast('名單已更新，請回主頁按 F5 重新載入。', 4000); return false; }
   return true;
@@ -180,7 +181,7 @@ function nextPrizeIndex() {
   return M.prizes.findIndex((p, i) => !M.done[i]);
 }
 function isEditable(idx) {
-  return !M.recallLocked && M.completed.length > 0 && M.completed[M.completed.length - 1] === idx;
+  return U.sysState !== '已結束' && !M.recallLocked && M.completed.length > 0 && M.completed[M.completed.length - 1] === idx;
 }
 
 // ── 頁面 ───────────────────────────────────────────────
@@ -525,6 +526,7 @@ async function drawNext(idx) {
 
 function next() {
   if (U.page === 'home') {
+    if (U.sysState === '已結束') { toast('活動已結束'); return; }
     if (!M.loaded) { toast(U.sysState === '已鎖定' || U.sysState === '抽獎中' ? '名單載入中，請稍候' : '後台鎖定名單後才能開始抽獎'); return; }
     const i = nextPrizeIndex();
     if (i < 0) { toast('所有獎項都已抽完'); return; }
@@ -690,7 +692,7 @@ async function loadDraw() {
       if (cached) { r = cached; toast('目前離線，先用上次載入的名單，連線後自動補寫', 4000); }
     }
     if (!r) { setTimeout(() => { loading = false; loadDraw(); }, 5000); return; }
-    if (!r.ok) { if (r.code === 'badKey') block('badKey'); else if (r.code === 'badAction') block('outdated'); return; }
+    if (!r.ok) { if (r.code === 'badKey') keyLost(); else if (r.code === 'badAction') block('outdated'); return; }
     if (!r.ready) return;
     Sync.resetForVersion(r.version);
     M.version = r.version;
@@ -736,9 +738,22 @@ async function loadAssets(list) {
   if (U.page === 'home' && !U.busy) go('home');
 }
 
+// 金鑰失效時分辨是活動結束，還是連結被重新產生；結束的話投影停在主頁
+let keyChecking = false;
+async function keyLost() {
+  if (keyChecking || U.sysState === '已結束') return;
+  keyChecking = true;
+  try {
+    const c = await loadConfig();
+    if (c && c.state === '已結束') { U.sysState = c.state; stopAllRolls(); go('home'); } else if (c) block('badKey');
+  } finally {
+    keyChecking = false;
+  }
+}
+
 function onBeat(r) {
   if (r.rejected) { updateStatus(); return; }
-  if (!r.ok) { if (r.code === 'badKey') block('badKey'); else if (r.code === 'badAction') block('outdated'); return; }
+  if (!r.ok) { if (r.code === 'badKey') keyLost(); else if (r.code === 'badAction') block('outdated'); return; }
   if (r.apiVersion && r.apiVersion !== 1) { block('apiVersion', r.apiVersion); return; }
   const wasState = U.sysState;
   U.sysState = r.state;

@@ -2,7 +2,7 @@
 
 const API_VERSION = 1;
 // 每次推送新程式就加一，用來判斷部署是不是最新版本
-const BUILD = 22;
+const BUILD = 23;
 
 const SHEET = {
   CONSOLE: '控制台',
@@ -118,8 +118,10 @@ function getConfig_() {
   const cache = CacheService.getScriptCache();
   const hit = cache.get('cfg');
   if (hit) return JSON.parse(hit);
+  // 讀取期間設定或狀態被改過時不存，避免舊內容蓋回快取
+  const gen = cache.get('cfg:gen');
   const cfg = buildConfig_();
-  cache.put('cfg', JSON.stringify(cfg), 600);
+  if (cache.get('cfg:gen') === gen) cache.put('cfg', JSON.stringify(cfg), 300);
   return cfg;
 }
 
@@ -151,7 +153,9 @@ function buildConfig_() {
 }
 
 function invalidateConfig_() {
-  CacheService.getScriptCache().remove('cfg');
+  const cache = CacheService.getScriptCache();
+  cache.put('cfg:gen', Utilities.getUuid(), 21600);
+  cache.remove('cfg');
 }
 
 function pagesBase_() {

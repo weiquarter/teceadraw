@@ -299,6 +299,7 @@ function sortWinners_() {
       return 0;
     });
     range.setValues(rows);
+    SpreadsheetApp.flush();
     log_('整理得獎名單', true, Date.now() - t0, rows.length + ' 筆');
   } finally {
     lock.releaseLock();
@@ -387,5 +388,5 @@ function leftoverText_(left) {
   const parts = [];
   if (left.checkins) parts.push('人員分頁有 ' + left.checkins + ' 筆報到時間');
   if (left.winners) parts.push('得獎名單有 ' + left.winners + ' 筆');
-  return parts.join('、') + '，看起來是彩排留下的。';
+  return parts.join('、') + '，可能是彩排留下的，或退回準備中之前報到的。';
 }

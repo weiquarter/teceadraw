@@ -74,6 +74,21 @@
       return op;
     }
 
+    // 已寫進 Sheet 的操作併入本機留的進度，讀取失敗改用本機進度時才不會漏掉
+    function keepAcked(ops) {
+      const last = store.get('lastLoad', null);
+      if (!last || !ops.length) return;
+      const have = new Set(last.ops.map(o => o.id));
+      last.ops = last.ops.concat(ops.filter(o => !have.has(o.id)));
+      store.set('lastLoad', last);
+    }
+
+    // 換別台接手後，本機留的進度就不完整了，不能再用
+    function setReplaced() {
+      replaced = true;
+      store.set('lastLoad', null);
+    }
+
     async function flush() {
       if (flushing || replaced || !pending.length) return;
       flushing = true;
@@ -83,12 +98,13 @@
         const r = await call({ a: 'recordDraw', v: opts.version(), ops: batch }, true, 30000);
         if (r.ok) {
           const acked = new Set(r.acked || []);
+          keepAcked(pending.filter(o => acked.has(o.id)));
           pending = pending.filter(o => !acked.has(o.id));
           store.set('pending', pending);
           lastError = '';
           retryWait = 2000;
         } else if (r.code === 'notActive') {
-          replaced = true;
+          setReplaced();
           lastError = r.message;
         } else {
           lastError = r.message || r.code;
@@ -114,7 +130,7 @@
       try {
         const s = opts.report();
         const r = await call({ a: 'heartbeat', page: s.page, prize: s.prize, pending: pending.length }, false, 12000);
-        if (r.ok && r.active === false) replaced = true;
+        if (r.ok && r.active === false) setReplaced();
         if (r.ok && r.active) replaced = false;
         emit('beat', r);
         notify();

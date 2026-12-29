@@ -150,10 +150,13 @@ function apiRecordDraw_(p) {
       return { ok: false, code: 'prizeChanged', message: '獎項在鎖定後被修改，請後台解除鎖定後重新鎖定' };
     }
 
+    // 上次寫到一半的操作先補完，再寫新的
     const known = {};
-    appliedOps_().forEach(o => { known[o.op.id] = true; });
+    const logged = appliedOps_();
+    logged.forEach(o => { known[o.op.id] = true; });
     const fresh = ops.filter(o => o && o.id && !known[o.id]);
-    if (fresh.length) applyOps_(fresh, prizes, code, state);
+    const unfinished = logged.filter(o => !o.done);
+    if (unfinished.length || fresh.length) applyOps_(unfinished, fresh, prizes, code, state);
     if (fresh.some(o => o.t === 'draw')) log_('recordDraw', true, Date.now() - t0, fresh.length + ' 筆', code);
     return { ok: true, acked: ops.map(o => o && o.id).filter(Boolean) };
   } catch (err) {
@@ -182,13 +185,15 @@ function oplogSheet_() {
   return sh;
 }
 
+// 已收下的操作；done 為 false 的是紀錄寫了、得獎名單還沒寫完
 function appliedOps_() {
   const sh = oplogSheet_();
   const last = sh.getLastRow();
   if (last < 2) return [];
   return sh.getRange(2, 1, last - 1, OPLOG_HEADERS.length).getValues()
-    .filter(r => r[4] === '套用')
-    .map(r => ({ op: JSON.parse(r[1]) }));
+    .map((r, i) => ({ row: i + 2, json: r[1], done: r[4] === '套用', result: r[4] }))
+    .filter(x => x.done || x.result === '處理中')
+    .map(x => ({ row: x.row, done: x.done, op: JSON.parse(x.json) }));
 }
 
 function sortedPrizes_() {
@@ -196,11 +201,17 @@ function sortedPrizes_() {
 }
 
 // 操作：draw（p 獎項序、s 名額序、w 工號）、void、unvoid、complete（p）
-function applyOps_(ops, prizes, code, state) {
+// 先記成「處理中」，得獎名單寫完才改成「套用」；中途出錯時，下一次寫入會補完 unfinished
+function applyOps_(unfinished, fresh, prizes, code, state) {
   const now = new Date();
   const oplog = oplogSheet_();
-  oplog.getRange(oplog.getLastRow() + 1, 1, ops.length, OPLOG_HEADERS.length)
-    .setValues(ops.map(o => [String(o.id), JSON.stringify(o), now, code, '套用']));
+  const first = oplog.getLastRow() + 1;
+  if (fresh.length) {
+    oplog.getRange(first, 1, fresh.length, OPLOG_HEADERS.length)
+      .setValues(fresh.map(o => [String(o.id), JSON.stringify(o), now, code, '處理中']));
+    SpreadsheetApp.flush();
+  }
+  const ops = unfinished.map(x => x.op).concat(fresh);
 
   const winners = sheet_(SHEET.WINNERS);
   const people = sheet_(SHEET.PEOPLE);
@@ -226,6 +237,15 @@ function applyOps_(ops, prizes, code, state) {
     }
     return -1;
   };
+  // 補做的抽出可能已經寫進得獎名單，用抽出時間分辨是不是同一次
+  const retry = {};
+  unfinished.forEach(x => { retry[x.op.id] = true; });
+  const alreadyWritten = (prize, seq, o) => {
+    const row = retry[o.id] ? findWinnerRow(prize, seq, String(o.w)) : -1;
+    if (row < 0) return false;
+    const at = winners.getRange(row, WC.TIME).getValue();
+    return at instanceof Date && Math.abs(at.getTime() - Number(o.at)) < 1000;
+  };
   const prizeSheet = sheet_(SHEET.PRIZES);
   let firstDraw = false;
 
@@ -236,7 +256,7 @@ function applyOps_(ops, prizes, code, state) {
     if (o.t === 'draw') {
       const who = snap[String(o.w)];
       if (!who) { log_('recordDraw', false, null, String(o.w), code, '抽獎池裡沒有這個工號'); return; }
-      winners.appendRow([new Date(Number(o.at) || now.getTime()), prize.sort, prize.name, seq, who[1], String(who[0]), who[2], '有效', o.r ? '補抽' : '']);
+      if (!alreadyWritten(prize, seq, o)) winners.appendRow([new Date(Number(o.at) || now.getTime()), prize.sort, prize.name, seq, who[1], String(who[0]), who[2], '有效', o.r ? '補抽' : '']);
       setPrizeOfPerson(String(o.w), prize.name);
       if (prize.status !== '進行中' && prize.status !== '已完成') {
         prizeSheet.getRange(prize.row, PZ.STATUS).setValue('進行中');
@@ -258,6 +278,9 @@ function applyOps_(ops, prizes, code, state) {
     invalidateConfig_();
     log_('開始抽獎', true, null, STATE.LOCKED + ' → ' + STATE.DRAWING, code);
   }
+  unfinished.forEach(x => oplog.getRange(x.row, 5).setValue('套用'));
+  if (fresh.length) oplog.getRange(first, 5, fresh.length, 1).setValues(fresh.map(() => ['套用']));
+  SpreadsheetApp.flush();
 }
 
 // ── 強制回主頁、強制切換（選單與後台網頁共用）──────────

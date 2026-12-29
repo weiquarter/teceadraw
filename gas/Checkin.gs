@@ -151,6 +151,14 @@ function rebuildMap_() {
     }
     cache.remove('ppl:dirty');
     const map = buildMapFromSheet_();
+    const ciKeys = Object.keys(map).map(id => 'ci:' + id);
+    for (let i = 0; i < ciKeys.length; i += 500) cache.removeAll(ciKeys.slice(i, i + 500));
+    // 還沒寫進 Sheet 的報到也放進對照表；要在清掉 ci 快取之後讀，剛報到的人才不會漏
+    const all = PropertiesService.getScriptProperties().getProperties();
+    Object.keys(all).filter(k => k.indexOf(PENDING) === 0).forEach(k => {
+      const rec = map[k.slice(PENDING.length)];
+      if (rec && !rec[R.TIME]) rec[R.TIME] = Utilities.formatDate(new Date(Number(all[k])), 'Asia/Taipei', 'HH:mm');
+    });
     const gen = Date.now();
     const json = JSON.stringify(map);
     const chunks = {};
@@ -158,8 +166,6 @@ function rebuildMap_() {
     for (let i = 0; i < json.length; i += MAP_CHUNK) chunks['ppl:' + gen + ':' + (n++)] = json.slice(i, i + MAP_CHUNK);
     cache.putAll(chunks, MAP_TTL);
     cache.put('ppl:gen', gen + ':' + n, MAP_TTL);
-    const ciKeys = Object.keys(map).map(id => 'ci:' + id);
-    for (let i = 0; i < ciKeys.length; i += 500) cache.removeAll(ciKeys.slice(i, i + 500));
     return map;
   } finally {
     lock.releaseLock();

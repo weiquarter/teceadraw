@@ -17,7 +17,7 @@ const STAGE_TEXT = {
   '已截止': ['報到已經結束，正在確認最後的抽獎名單。', '已報到的人可以查到自己的報到時間；沒報到的人會看到「報到已截止」。', '主頁，還不能抽獎。', '漏報到的人可以用「補報到」補上；名單沒問題後按「鎖定名單」。'],
   '已鎖定': ['抽獎名單已經固定，等前台開始抽獎。', '已報到的人仍可查詢自己的報到狀態。', '已載入名單，按 ? 看到的名單版本要跟這裡一樣。', '請前台確認版本號一致；前台抽出第一位就會自動進入「抽獎中」。要改名單或獎項，先按「解除鎖定」。'],
   '抽獎中': ['前台正在抽獎。', '已報到的人仍可查詢自己的報到狀態。', '依主持人口令抽獎、作廢、補抽。', '貴賓還沒到時，改「下一個要抽的獎項」；留意前台監看是否斷線；全部抽完後按「結束活動」。'],
-  '已結束': ['活動已經結束。', '看到「活動已結束」。', '前台專屬連結已失效。', '到下面的「得獎名單」下載或列印；要註記領獎狀況，按名字旁邊的「備註」。'],
+  '已結束': ['活動已經結束。', '看到「活動已結束」。', '顯示「活動已結束」，不能再抽獎。', '到下面的「得獎名單」下載或列印；要註記領獎狀況，按名字旁邊的「備註」。'],
 };
 const MORE_LABELS = ['這個階段是什麼', '員工那邊看到什麼', '前台那邊看到什麼'];
 
@@ -53,7 +53,9 @@ let layoutState = '';
 let stepsState = '';    // 區塊展開狀態對應的階段
 let wins = null;          // 得獎名單，null 是還沒讀取
 let winSig = '';         // 讀取時的已抽數量，變了就重讀
+let winSeq = 0;
 let winBusy = false;
+let refreshSeq = 0;
 let userOpen = {};       // 操作員在這個階段手動展開或收合的區塊
 let layoutOpen = {};     // 程式最後一次設定的展開狀態，用來分辨是不是操作員自己點的
 
@@ -185,8 +187,11 @@ async function askName(required) {
 async function refresh() {
   if (blocked) return;
   clearTimeout(pollTimer);
+  // 只用最後一次送出的結果，避免較慢的舊回應蓋掉新狀態
+  const seq = ++refreshSeq;
   try {
     const r = await call('status', null, 30000);
+    if (seq !== refreshSeq) return;
     if (r && r.ok) {
       S = r;
       statusAt = Date.now();
@@ -196,7 +201,7 @@ async function refresh() {
       setConn(false, r.message || '讀取狀態失敗');
     }
   } catch (err) {
-    if (blocked) return;
+    if (blocked || seq !== refreshSeq) return;
     setConn(false, '連不到後台');
   }
   if (!blocked) pollTimer = setTimeout(refresh, document.hidden ? POLL_MS * 4 : POLL_MS);
@@ -430,32 +435,46 @@ function renderPrizes() {
 
 // ── 得獎名單 ─────────────────────────────────────────
 
-// 展開時才讀取；抽出或作廢後數量改變就重讀
+// 展開時才讀取；筆數或有效人數改變就重讀（作廢後補抽，有效人數會一樣）
 function renderWinners() {
   $('sec-winners').hidden = !(S.build >= WIN_BUILD);
   if ($('sec-winners').hidden || !$('sec-winners').open) return;
   $('winNote').hidden = !(S.stage.pending > 0);
   $('winNote').textContent = '前台還有 ' + S.stage.pending + ' 筆結果沒傳上來，名單可能不完整。';
-  const sig = S.state + S.prizes.map(p => p.drawn || 0).join(',');
-  if (sig !== winSig) loadWinners(sig);
+  const sig = S.state + S.winnerRows + '|' + S.prizes.map(p => p.drawn || 0).join(',');
+  if (sig !== winSig && !winBusy) loadWinners(sig);
 }
 
+// 讀到最新名單回傳 true
 async function loadWinners(sig) {
-  if (winBusy) return;
+  const seq = ++winSeq;
   winBusy = true;
   $('winReload').disabled = true;
   try {
     const r = await call('winners');
-    if (!r.ok) { toast(r.message, true); return; }
+    if (seq !== winSeq) return false;
+    if (!r.ok) { toast(r.message, true); return false; }
     wins = r.winners;
     if (sig != null) winSig = sig;
     drawWinners();
+    return true;
   } catch (err) {
-    if (err.message !== 'badKey') toast('得獎名單讀取失敗，請按「更新」再試一次。', true);
+    if (err.message !== 'badKey') toast('得獎名單讀取失敗，請再試一次。', true);
+    return false;
   } finally {
-    winBusy = false;
-    $('winReload').disabled = false;
+    if (seq === winSeq) { winBusy = false; $('winReload').disabled = false; }
   }
+}
+
+// 下載、列印前先讀最新的名單，讀不到就不輸出
+async function withFreshWinners(btn, fn) {
+  btn.disabled = true;
+  btn.classList.add('busy');
+  const ok = await loadWinners();
+  btn.classList.remove('busy');
+  btn.disabled = false;
+  if (wins) drawWinners();
+  if (ok) fn();
 }
 
 // 依獎項分組，同名獎項依排序分開
@@ -576,9 +595,10 @@ async function flowSimple(btn, op, warn) {
 
 async function flowEnd(btn) {
   const undone = (S.guide && S.guide.undone) || [];
-  const left = undone.length
+  const pending = S.stage.pending ? '\n\n⚠️ 前台還有 ' + S.stage.pending + ' 筆結果沒傳上來，現在結束的話，這些結果不會進得獎名單。' : '';
+  const left = pending + (undone.length
     ? '\n\n還有 ' + undone.length + ' 個獎項沒抽完：\n・' + undone.join('\n・')
-    : '\n\n所有獎項都已抽完。';
+    : '\n\n所有獎項都已抽完。');
   const ok = await confirmBox('確定要結束活動？', '結束後：報到頁顯示「活動已結束」、前台專屬連結失效，這個動作不能復原。' + left, '結束活動', true);
   if (!ok) return;
   showResult(await act(btn, 'flow', { act: 'end' }));
@@ -764,8 +784,8 @@ function bind() {
   $('sec-winners').addEventListener('toggle', () => { if (S) renderWinners(); });
   $('winReload').onclick = () => loadWinners();
   $('winVoid').onchange = () => { if (wins) drawWinners(); };
-  $('winCsv').onclick = downloadWinners;
-  $('winPrint').onclick = printWinners;
+  $('winCsv').onclick = e => withFreshWinners(e.currentTarget, downloadWinners);
+  $('winPrint').onclick = e => withFreshWinners(e.currentTarget, printWinners);
   $('winList').addEventListener('click', e => { const b = e.target.closest('[data-win]'); if (b) editWinNote(b); });
   $('issues').addEventListener('click', e => { const li = e.target.closest('li'); if (li) li.classList.toggle('open'); });
   $('who').onclick = () => askName(false);

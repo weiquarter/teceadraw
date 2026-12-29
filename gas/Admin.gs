@@ -80,6 +80,7 @@ function adminStatus_() {
       hash: String(sys['名單檢查碼'] || ''),
       prizeChanged: sys['獎項鎖定後變更'] === '是',
     },
+    winnerRows: Math.max(sheet_(SHEET.WINNERS).getLastRow() - 1, 0),
     prizes: prizes.map(x => ({
       sort: x.sort, name: x.name, desc: x.desc, qty: x.qty, mode: x.mode, status: x.status,
       drawn: drawnOf(x),
@@ -132,6 +133,7 @@ function guideOf_(s, undone) {
     else g.wait.push({ reason: '前台在' + (st.page || '其他頁面'), fix: '前台抽出第一位就會自動進入「抽獎中」' });
   } else if (s.state === STATE.DRAWING) {
     g.action = '結束活動';
+    if (s.stage.pending) warn('前台還有 ' + s.stage.pending + ' 筆結果沒傳上來', '等「待同步筆數」變成 0 再結束，否則這些結果不會進得獎名單');
     if (undone.length) {
       warn('還有 ' + undone.length + ' 個獎項沒抽完（' + undone.slice(0, 5).map(x => x.name).join('、') + (undone.length > 5 ? ' 等' : '') + '）',
         '不會擋下，按「結束活動」時會再列一次');
@@ -341,6 +343,7 @@ function adminAddPerson_(p) {
   };
   if (!v.unit || !v.id || !v.name) return { ok: false, message: '單位、工號、姓名都要填。' };
   if (v.eligible !== '是' && v.eligible !== '否') return { ok: false, message: '可否摸彩要選「是」或「否」。' };
+  if (prepHasFormula_([v.county, v.dept, v.unit, v.id, v.name])) return { ok: false, message: '內容不能用等號開頭。' };
   const t0 = Date.now();
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
@@ -356,7 +359,8 @@ function adminAddPerson_(p) {
       return { ok: false, message: '工號 ' + v.id + ' 已經在名單上（第 ' + dup + ' 列，' + name + '）。請直接搜尋這個人。' };
     }
     const row = sh.getLastRow() + 1;
-    sh.getRange(row, PC.ID).setNumberFormat('@');
+    ensureRows_(sh, row);
+    sh.getRange(row, 1, 1, PC.NAME).setNumberFormat('@');
     sh.getRange(row, 1, 1, PEOPLE_HEADERS.length).setValues([[
       v.county, v.dept, v.unit, v.id, v.name, v.eligible, '現場新增', v.checkin ? new Date() : '', '',
     ]]);

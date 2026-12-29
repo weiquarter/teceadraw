@@ -510,6 +510,7 @@ function simulateCheckin_() {
         return [fill ? now : row[PC.TIME - 1]];
       });
       sh.getRange(2, PC.TIME, times.length, 1).setValues(times);
+      SpreadsheetApp.flush();
     }
     markPeopleDirty_();
     log_('模擬全員報到', true, Date.now() - t0, n + ' 人');
