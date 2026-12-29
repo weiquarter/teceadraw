@@ -79,7 +79,7 @@ async function call(op, data, timeoutMs) {
       headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctrl.signal,
     });
     const r = await res.json();
-    if (r && r.code === 'badKey') { block('後台連結已失效。\n請向系統管理者索取新的後台連結（Sheet「摸彩系統 › 活動前 › 產生連結」）。'); throw new Error('badKey'); }
+    if (r && r.code === 'badKey') { block('後台連結已失效。\n請向系統管理者索取新的後台連結（Sheet「摸彩系統 › 產生連結」）。'); throw new Error('badKey'); }
     if (r && r.code === 'badAction' && op === 'status') { block('後台程式版本太舊，還沒有後台網頁的功能。\n請系統管理者到 Apps Script「管理部署作業」編輯現有部署、版本選最新。'); throw new Error('old'); }
     return r;
   } finally {
@@ -343,7 +343,7 @@ function renderGuide() {
 
 function renderAlerts() {
   const a = [];
-  if (!S.deployed && !(S.guide && S.state === '準備中')) a.push('還沒完成初始化（部署 ID 未設定），請系統管理者執行「活動前 › 初始化」。');
+  if (!S.deployed && !(S.guide && S.state === '準備中')) a.push('還沒完成初始化（部署 ID 未設定），請系統管理者執行「進階 › 初始化」。');
   if (S.snapshot.prizeChanged && S.state !== '已鎖定') a.push('獎項在鎖定後被修改，前台會拒絕抽獎。還沒開抽：解除鎖定 → 重新鎖定。已經開抽：把獎項分頁改回原樣。');
   if (S.stage.rejected > 0) a.push('有 ' + S.stage.rejected + ' 筆抽獎結果沒有收下：可能是換電腦後舊的那台補傳，或結果不合抽獎規則。請拿台下看到的結果跟得獎名單核對。');
   if (S.errors10 > 0) a.push('最近 10 分鐘有 ' + S.errors10 + ' 次系統錯誤，請通知系統管理者看 Log 分頁。');
@@ -800,7 +800,7 @@ function bind() {
 
 async function start() {
   if (!/^[\w-]{20,}$/.test(deployId) || !/^\w{16,}$/.test(key)) {
-    block('連結不完整。請從 Sheet「摸彩系統 › 活動前 › 產生連結」複製完整的後台連結。');
+    block('連結不完整。請從 Sheet「摸彩系統 › 產生連結」複製完整的後台連結。');
     return;
   }
   bind();

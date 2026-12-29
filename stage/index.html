@@ -632,17 +632,17 @@ function block(kind, data) {
   endVoid();
   if (kind === 'notActive') {
     const pending = Sync.status().pending;
-    $blocker.innerHTML = `<div><h2>另一台前台作用中</h2><p>要由這台接手，請後台按「摸彩系統 › 活動當天 › 強制切換前台」，輸入接手代號：</p>
+    $blocker.innerHTML = `<div><h2>另一台前台作用中</h2><p>要由這台接手，請到後台網頁的「前台監看」按「強制切換前台」，輸入接手代號：</p>
       <div class="code">${esc(Sync.code)}</div>
       ${pending ? `<p>⚠️ 這台還有 ${pending} 筆抽獎結果沒有寫進 Sheet，請通知後台以台下結果人工核對。</p>` : ''}</div>`;
   } else if (kind === 'badKey') {
-    $blocker.innerHTML = '<div><h2>前台連結已失效</h2><p>請向後台索取新的前台專屬連結（摸彩系統 › 活動前 › 產生連結）。</p></div>';
+    $blocker.innerHTML = '<div><h2>前台連結已失效</h2><p>請向後台索取新的前台專屬連結（摸彩系統 › 產生連結）。</p></div>';
   } else if (kind === 'otherTab') {
     $blocker.innerHTML = '<div><h2>這台電腦已經開著抽獎畫面</h2><p>請用原本那個分頁繼續抽，把這個分頁關掉。<br>原本的分頁關掉後，這裡會自動接手。</p></div>';
   } else if (kind === 'conflict') {
     $blocker.innerHTML = `<div><h2>剛才的結果沒有算數</h2><p>${esc(data)}</p><p>請先暫停，通知後台核對得獎名單，再按 F5 重新載入，從紀錄上的進度繼續。</p></div>`;
   } else if (kind === 'badLink') {
-    $blocker.innerHTML = '<div><h2>連結不完整</h2><p>請用 Sheet「摸彩系統 › 活動前 › 產生連結」裡的前台專屬連結開啟。</p></div>';
+    $blocker.innerHTML = '<div><h2>連結不完整</h2><p>請用 Sheet「摸彩系統 › 產生連結」裡的前台專屬連結開啟。</p></div>';
   } else if (kind === 'outdated') {
     $blocker.innerHTML = '<div><h2>後台程式版本太舊</h2><p>這個部署還沒有前台功能。請系統管理者到 Apps Script「部署 › 管理部署作業」，編輯<b>現有的</b>部署，把版本改成最新（不要新增部署，部署 ID 會變）。</p></div>';
   } else if (kind === 'apiVersion') {

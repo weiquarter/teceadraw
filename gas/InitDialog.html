@@ -49,7 +49,7 @@
   go.onclick = () => {
     go.disabled = true; go.textContent = '檢查中…';
     google.script.run
-      .withSuccessHandler(r => show(r.ok, r.ok ? r.message + '\n\n下一步：「摸彩系統 › 活動前 › 產生連結」。' : r.message))
+      .withSuccessHandler(r => show(r.ok, r.ok ? r.message + '\n\n下一步：「摸彩系統 › 產生連結」。' : r.message))
       .withFailureHandler(e => show(false, '檢查時發生錯誤：' + e.message))
       .verifyDeployment(document.getElementById('dep').value);
   };

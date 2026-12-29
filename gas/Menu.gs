@@ -1,30 +1,29 @@
-/** 「摸彩系統」選單、編輯時清快取，以及「活動當天」的動作：開始／退回準備中／截止／重新開放報到、鎖定／解除、整理得獎名單、結束活動。邏輯函式回傳結果，選單與後台網頁共用。 */
+/** 「摸彩系統」選單、編輯時清快取，以及活動流程的動作：開始／退回準備中／截止／重新開放報到、鎖定／解除、整理得獎名單、結束活動。邏輯函式回傳結果，選單與後台網頁共用。 */
 
 function onOpen() {
   const ui = SpreadsheetApp.getUi();
   ui.createMenu('摸彩系統')
-    .addSubMenu(ui.createMenu('活動前')
-      .addItem('初始化', 'menuInit')
-      .addItem('產生連結', 'menuLinks')
-      .addItem('資料檢查', 'menuDataCheck'))
-    .addSubMenu(ui.createMenu('活動當天')
-      .addItem('開始報到', 'menuStartCheckin')
-      .addItem('退回準備中', 'menuBackToPrep')
-      .addItem('截止報到', 'menuCloseCheckin')
-      .addItem('重新開放報到', 'menuReopenCheckin')
-      .addItem('鎖定名單', 'menuLock')
-      .addItem('解除鎖定', 'menuUnlock')
-      .addSeparator()
-      .addItem('強制前台回主頁', 'menuForceHome')
-      .addItem('強制切換前台', 'menuForceSwitch')
-      .addSeparator()
-      .addItem('整理得獎名單', 'menuSortWinners')
-      .addItem('結束活動', 'menuEnd'))
+    .addItem('產生連結', 'menuLinks')
+    .addSeparator()
     .addSubMenu(ui.createMenu('進階')
-      .addItem('模擬全員報到', 'menuSimulateCheckin')
-      .addItem('清除資料', 'menuClearData')
+      .addItem('初始化', 'menuInit')
       .addItem('重新產生前台連結', 'menuRegenStageKey')
-      .addItem('重新產生後台連結', 'menuRegenAdminKey'))
+      .addItem('重新產生後台連結', 'menuRegenAdminKey')
+      .addSeparator()
+      .addSubMenu(ui.createMenu('備用操作（後台網頁打不開時用）')
+        .addItem('開始報到', 'menuStartCheckin')
+        .addItem('退回準備中', 'menuBackToPrep')
+        .addItem('截止報到', 'menuCloseCheckin')
+        .addItem('重新開放報到', 'menuReopenCheckin')
+        .addItem('鎖定名單', 'menuLock')
+        .addItem('解除鎖定', 'menuUnlock')
+        .addItem('結束活動', 'menuEnd')
+        .addSeparator()
+        .addItem('強制前台回主頁', 'menuForceHome')
+        .addItem('強制切換前台', 'menuForceSwitch')
+        .addSeparator()
+        .addItem('整理得獎名單', 'menuSortWinners')
+        .addItem('清除資料', 'menuClearData')))
     .addToUi();
   // 只有檢視權限時不能寫入，選單照樣要出現
   try { checkCopyOnOpen_(); } catch (err) { console.error(err); }
@@ -58,9 +57,16 @@ function showResult_(r) {
   ui.alert(r.title || '', r.message || '', ui.ButtonSet.OK);
 }
 
+// 備用操作執行前先確認，避免誤觸
+function confirmMenu_(name, detail) {
+  const ui = SpreadsheetApp.getUi();
+  return ui.alert('確定要「' + name + '」？', detail, ui.ButtonSet.OK_CANCEL) === ui.Button.OK;
+}
+
 // ── 開始報到 ─────────────────────────────────────────
 
 function menuStartCheckin() {
+  if (!confirmMenu_('開始報到', '員工就可以掃 QR code 報到，名單不能再整批修改。')) return;
   const ui = SpreadsheetApp.getUi();
   let r = startCheckin_(false);
   if (r.code === 'leftover') {
@@ -79,7 +85,7 @@ function startCheckin_(keepLeftover) {
   const copy = copyError_();
   if (copy) return copy;
   if (!sysGet_('部署ID')) {
-    return { ok: false, code: 'notInit', title: '還沒完成部署設定', message: '請先由系統管理者執行「摸彩系統 › 活動前 › 初始化」。' };
+    return { ok: false, code: 'notInit', title: '還沒完成部署設定', message: '請先由系統管理者執行「摸彩系統 › 進階 › 初始化」。' };
   }
   const bad = stateError_(STATE.PREP, '開始報到');
   if (bad) return bad;
@@ -87,7 +93,7 @@ function startCheckin_(keepLeftover) {
   if (left.winners) {
     return {
       ok: false, code: 'mustClear', title: '要先清除之前的抽獎紀錄',
-      message: '得獎名單有 ' + left.winners + ' 筆舊紀錄，會影響正式抽獎。\n請先' + (CALLER.web ? '到「活動準備 › 彩排」按「清除資料」' : '執行「進階 › 清除資料」') + '，再按一次「開始報到」。',
+      message: '得獎名單有 ' + left.winners + ' 筆舊紀錄，會影響正式抽獎。\n請先' + (CALLER.web ? '到「活動準備 › 彩排」按「清除資料」' : '執行「進階 › 備用操作 › 清除資料」') + '，再按一次「開始報到」。',
     };
   }
   if (!keepLeftover) {
@@ -138,6 +144,7 @@ function backToPrep_() {
 // ── 截止報到 ─────────────────────────────────────────
 
 function menuCloseCheckin() {
+  if (!confirmMenu_('截止報到', '員工就不能再報到。')) return;
   showResult_(closeCheckin_());
 }
 
@@ -161,6 +168,7 @@ function closeCheckin_() {
 // ── 重新開放報到 ─────────────────────────────────────
 
 function menuReopenCheckin() {
+  if (!confirmMenu_('重新開放報到', '員工又可以報到。')) return;
   showResult_(reopenCheckin_());
 }
 
@@ -181,6 +189,7 @@ function reopenCheckin_() {
 // ── 鎖定名單 ─────────────────────────────────────────
 
 function menuLock() {
+  if (!confirmMenu_('鎖定名單', '抽獎名單和獎項會固定下來，前台就可以開始抽獎。')) return;
   showResult_(lockPool_());
 }
 
@@ -267,6 +276,7 @@ function lockLocked_() {
 // ── 解除鎖定 ─────────────────────────────────────────
 
 function menuUnlock() {
+  if (!confirmMenu_('解除鎖定', '前台會暫時不能抽獎，要重新鎖定名單才能開始。')) return;
   showResult_(unlockPool_());
 }
 

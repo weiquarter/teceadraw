@@ -378,7 +378,7 @@ function prepImage_(p) {
 
 function prepLinks_() {
   const id = String(sysGet_('部署ID') || '');
-  if (!id) return { ok: false, code: 'notInit', message: '還沒完成初始化，請系統管理者在 Sheet 執行「活動前 › 初始化」。' };
+  if (!id) return { ok: false, code: 'notInit', message: '還沒完成初始化，請系統管理者在 Sheet 執行「進階 › 初始化」。' };
   return Object.assign({ ok: true }, eventLinks_(id));
 }
 

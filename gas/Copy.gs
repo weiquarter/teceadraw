@@ -15,14 +15,14 @@ function copyError_() {
   if (!isCopy_()) return null;
   return {
     ok: false, code: 'copy', title: '這份 Sheet 是副本',
-    message: '請先由系統管理者執行「摸彩系統 › 活動前 › 初始化」，設定成新活動後才能使用。\n如果這是備份檔，只看內容就好，不用初始化。',
+    message: '請先由系統管理者執行「摸彩系統 › 進階 › 初始化」，設定成新活動後才能使用。\n如果這是備份檔，只看內容就好，不用初始化。',
   };
 }
 
 // 打開 Sheet 時執行：只記錄或提醒，不清任何資料
 function checkCopyOnOpen_() {
   recordSheetId_();
-  if (isCopy_()) SpreadsheetApp.getActive().toast('要辦新活動，請先執行「摸彩系統 › 活動前 › 初始化」。如果是備份檔，只看內容就好。', '這份 Sheet 是副本', 30);
+  if (isCopy_()) SpreadsheetApp.getActive().toast('要辦新活動，請先執行「摸彩系統 › 進階 › 初始化」。如果是備份檔，只看內容就好。', '這份 Sheet 是副本', 30);
 }
 
 // 初始化副本前的詢問；取消回傳 false

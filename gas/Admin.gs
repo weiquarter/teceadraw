@@ -112,12 +112,12 @@ function guideOf_(s, undone) {
   const warn = (reason, fix) => g.items.push({ level: 'warn', reason: reason, fix: fix });
 
   if (s.state === STATE.PREP) {
-    if (!s.deployed) block('還沒完成初始化', '請系統管理者在 Sheet 執行「活動前 › 初始化」');
+    if (!s.deployed) block('還沒完成初始化', '請系統管理者在 Sheet 執行「進階 › 初始化」');
     if (s.leftover && s.leftover.winners) {
       block('得獎名單有 ' + s.leftover.winners + ' 筆舊紀錄', '到「活動準備 › 彩排」按「清除資料」');
     } else if (s.leftover && s.leftover.checkins) {
       warn(leftoverText_(s.leftover).replace(/。$/, ''),
-        '按「開始報到」時可以選「保留並開始」，或請系統管理者在 Sheet 執行「進階 › 清除資料」後再按一次開始報到');
+        '按「開始報到」時可以選「保留並開始」，或先到「活動準備 › 彩排」按「清除資料」，再按一次開始報到');
     }
   } else if (s.state === STATE.OPEN) {
     const pending = PropertiesService.getScriptProperties().getKeys().filter(k => k.indexOf(PENDING) === 0).length;
@@ -427,7 +427,7 @@ function adminStage_(p) {
   return { ok: false, code: 'badAction', message: '未知的動作' };
 }
 
-// 模擬全員報到、清除資料只能在 Sheet 選單執行
+// 模擬全員報到、清除資料只在活動準備網頁的彩排執行
 function adminAdvanced_() {
   return sheetOnly_();
 }

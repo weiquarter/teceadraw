@@ -63,7 +63,7 @@ async function call(op, data, timeoutMs) {
       body: JSON.stringify(Object.assign({ a: 'prep', op, k: key, who: localStorage.getItem(WHO_KEY) || '' }, data || {})),
     });
     const r = await res.json();
-    if (r && r.code === 'badKey') { block('連結已失效。活動準備和後台現在共用同一條連結，\n請向系統管理者索取新的後台連結（Sheet「摸彩系統 › 活動前 › 產生連結」）。'); throw new Error('blocked'); }
+    if (r && r.code === 'badKey') { block('連結已失效。活動準備和後台現在共用同一條連結，\n請向系統管理者索取新的後台連結（Sheet「摸彩系統 › 產生連結」）。'); throw new Error('blocked'); }
     if (r && r.code === 'badAction' && op === 'load') { block('後台程式版本太舊，還沒有活動準備網頁的功能。\n請系統管理者到 Apps Script「管理部署作業」編輯現有部署、版本選最新。'); throw new Error('blocked'); }
     return r;
   } finally {
@@ -837,7 +837,7 @@ function gotoFix(n) {
 // ── 6 連結與 QR code ─────────────────────────────────
 
 function viewLinks() {
-  if (!D.deployed) return '<h2>連結與 QR code</h2><p class="note">系統還沒架好，暫時不能產生連結。請系統管理者在 Sheet 執行「活動前 › 初始化」。</p>';
+  if (!D.deployed) return '<h2>連結與 QR code</h2><p class="note">系統還沒架好，暫時不能產生連結。請系統管理者在 Sheet 執行「進階 › 初始化」。</p>';
   if (!links) return '<h2>連結與 QR code</h2><p class="muted">正在讀取連結…</p>';
   const card = (k, title, who, warn) => '<div class="link-card"><b>' + title + '</b><p>' + who + '</p>' + (warn ? '<p class="warn-t">' + warn + '</p>' : '') +
     '<div class="row-btns"><button type="button" class="btn primary" data-do="copy" data-k="' + k + '">複製連結</button><a class="btn" href="' + esc(links[k]) + '" target="_blank" rel="noopener">打開看看</a></div></div>';
@@ -906,7 +906,7 @@ function viewRehearse() {
   const fresh = at === 0 && !hasLeft;
   return '<h2>彩排</h2><p class="lead">活動前幾天，照順序走一次。走完一定要按最後的「清除資料」，才能正式開始。</p>' +
     '<p class="note">彩排時報到頁是開著的，請在 QR code 公布給員工之前做。</p>' +
-    (D.deployed ? '' : '<p class="note">系統還沒架好，暫時不能彩排。請系統管理者在 Sheet 執行「活動前 › 初始化」。</p>') +
+    (D.deployed ? '' : '<p class="note">系統還沒架好，暫時不能彩排。請系統管理者在 Sheet 執行「進階 › 初始化」。</p>') +
     '<ol class="flow-list">' +
     row(fresh, at > 0, '開始報到', '可以用自己的手機掃 QR code 試一次。', { html: b('start', '開始報到', fresh && D.deployed) }) +
     row(at === 1, at > 1, '讓大家都報到', '一次把可以抽獎的人全部設成已報到，再截止。', { html: b('simulate', '模擬全員報到', at === 1, '') + b('close', '截止報到', at === 1) }) +

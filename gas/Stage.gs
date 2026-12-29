@@ -383,6 +383,7 @@ function applyOps_(unfinished, fresh, prizes, code, state) {
 // ── 強制回主頁、強制切換（選單與後台網頁共用）──────────
 
 function menuForceHome() {
+  if (!confirmMenu_('強制前台回主頁', '投影畫面會離開目前的獎項。')) return;
   showResult_(forceHome_());
 }
 

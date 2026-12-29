@@ -21,7 +21,7 @@ function settingRows_() {
     ['提示_請截圖', '請截圖保存', ''],
     ['前台顯示活動名稱', '是', '是：主頁大標題，獎項頁與抽獎頁左上角小標題。否：都不顯示（標題已經畫在背景圖裡時選否）。報到頁不受影響'],
     ['獎項頁與抽獎頁顯示 Logo', '否', '主頁有 Logo 檔案就一定顯示；這裡決定獎項頁與抽獎頁左上角要不要也放'],
-    ['素材資料夾', '', '所有圖片（背景、Logo、獎品照片）都放這個資料夾。按「活動前 › 初始化」後這裡會出現連結'],
+    ['素材資料夾', '', '所有圖片（背景、Logo、獎品照片）都放這個資料夾。按「進階 › 初始化」後這裡會出現連結'],
     ['圖片_主頁背景', '主頁背景', '素材資料夾裡的檔名，不用打副檔名、不分大小寫（例如檔案是「主頁背景.jpg」就填「主頁背景」）。1920×1080，JPG 或 PNG，小於 3MB；右下 400×400 要留給報到 QR code。空白＝純色背景'],
     ['圖片_獎項頁背景', '獎項頁背景', '同上。1920×1080；左邊 800×800 會放獎品照片，右邊放獎項名稱與說明，左上角約 1920×130 放 Logo 與活動名稱'],
     ['圖片_抽獎頁背景', '抽獎頁背景', '同上。1920×1080；上方 1920×200 是獎項名稱色條（會蓋住背景），中間 1500×750 放名字格子'],
@@ -244,7 +244,7 @@ function buildConsole_(sh) {
     win(WC.PRIZE) + '=B22),"（還沒有得獎人）")');
 
   sh.getRange('G1').setValue('資料檢查結果').setFontSize(14).setFontWeight('bold');
-  sh.getRange('G2').setValue('（還沒有檢查過。按「摸彩系統 › 活動前 › 資料檢查」）');
+  sh.getRange('G2').setValue('（還沒有檢查過。到後台網頁「活動準備 › 資料檢查」執行）');
   sh.getRange('G4:I4').setValues([['等級', '項目', '說明']]).setFontWeight('bold').setBackground('#F3E7EA');
 
   sh.getRange('A1').setFontSize(18).setFontWeight('bold');
@@ -382,7 +382,7 @@ function menuLinks() {
   if (copy) { showResult_(copy); return; }
   const id = sysGet_('部署ID');
   if (!id) {
-    SpreadsheetApp.getUi().alert('請先完成「摸彩系統 › 活動前 › 初始化」。');
+    SpreadsheetApp.getUi().alert('請先完成「摸彩系統 › 進階 › 初始化」。');
     return;
   }
   const links = eventLinks_(id);
@@ -392,7 +392,7 @@ function menuLinks() {
   t.adminUrl = links.admin;
   t.title = String(readKeyValue_(SHEET.SETTINGS)['活動名稱'] || '');
   const chk = checkDeployment_(id);
-  t.warning = chk.ok ? (chk.warn || '') : '⚠️ ' + chk.message + '\n連結可能無法使用，請先重新執行「活動前 › 初始化」。';
+  t.warning = chk.ok ? (chk.warn || '') : '⚠️ ' + chk.message + '\n連結可能無法使用，請先重新執行「進階 › 初始化」。';
   SpreadsheetApp.getUi().showModalDialog(t.evaluate().setWidth(620).setHeight(760), '產生連結');
 }
 
@@ -480,15 +480,6 @@ function clearEventData_() {
 
 // ── 模擬全員報到、重新產生前台連結 ────────────────────
 
-function menuSimulateCheckin() {
-  const ui = SpreadsheetApp.getUi();
-  const bad = stateError_(STATE.OPEN, '模擬全員報到');
-  if (bad) { showResult_(bad); return; }
-  const r = ui.alert('模擬全員報到', '會把所有「可否摸彩＝是」、不是「移除」、還沒報到的人填上目前時間。\n只用在彩排與壓測，正式活動不要按。', ui.ButtonSet.OK_CANCEL);
-  if (r !== ui.Button.OK) return;
-  showResult_(simulateCheckin_());
-}
-
 function simulateCheckin_() {
   const bad = stateError_(STATE.OPEN, '模擬全員報到');
   if (bad) return bad;
@@ -541,10 +532,6 @@ function menuRegenAdminKey() {
 }
 
 // ── 資料檢查 ─────────────────────────────────────────
-
-function menuDataCheck() {
-  showResult_(dataCheck_());
-}
 
 function dataCheck_() {
   const issues = runChecks_({ people: true, prizes: true });
@@ -633,7 +620,7 @@ function runChecks_(opts) {
     const settings = readKeyValue_(SHEET.SETTINGS);
     const images = Object.keys(IMAGE_SETTINGS).map(k => [IMAGE_SETTINGS[k].replace('圖片_', ''), String(settings[IMAGE_SETTINGS[k]] || '').trim()]).filter(x => x[1]);
     const checkImages = opts.images !== false;
-    if (checkImages && (withPhoto.length || images.length) && !folderId) add('提醒', '還沒初始化，無法檢查圖片', '請先執行「活動前 › 初始化」');
+    if (checkImages && (withPhoto.length || images.length) && !folderId) add('提醒', '還沒初始化，無法檢查圖片', '請先執行「進階 › 初始化」');
     if (checkImages && (withPhoto.length || images.length) && folderId) {
       const files = [];
       const it = DriveApp.getFolderById(folderId).getFiles();
