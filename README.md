@@ -177,3 +177,15 @@ node tools/stress-test.mjs --e <部署作業ID> --csv test-people.csv --n 300 --
 ## 前後端版本相容
 
 `config` 會回傳 API 版本號，前端發現不相容時顯示「此活動需使用 /vN/ 網址」。API 有不相容的改動時，把當時的 `checkin/`、`stage/`、`vendor/` 複製到 `v1/` 資料夾保存，設定分頁「前端網址」改成 `…/teceadraw/v1`，舊活動就能繼續用舊前端。
+
+---
+
+## 授權
+
+本專案採用 [PolyForm Noncommercial 1.0.0](LICENSE.md)，著作權人 weiquarter。
+
+- 個人、學校、政府機關、公益團體等非商業用途，可以免費使用、修改和轉傳；轉傳時要附上授權條款與檔案開頭的著作權聲明。
+- 商業用途要先取得著作權人同意。
+- 以上是簡短說明，以 `LICENSE.md` 的英文條款為準。
+
+`vendor/qrcode.js` 與 `gas/QrLib.html` 內的 QR code 程式庫由 Kazuhiko Arase 製作，採 MIT 授權，不受上述限制。
