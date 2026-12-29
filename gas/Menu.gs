@@ -83,9 +83,15 @@ function startCheckin_(keepLeftover) {
   }
   const bad = stateError_(STATE.PREP, '開始報到');
   if (bad) return bad;
+  const left = leftoverCounts_();
+  if (left.winners) {
+    return {
+      ok: false, code: 'mustClear', title: '要先清除之前的抽獎紀錄',
+      message: '得獎名單有 ' + left.winners + ' 筆舊紀錄，會影響正式抽獎。\n請先' + (CALLER.web ? '到「活動準備 › 彩排」按「清除資料」' : '執行「進階 › 清除資料」') + '，再按一次「開始報到」。',
+    };
+  }
   if (!keepLeftover) {
-    const left = leftoverCounts_();
-    if (left.checkins || left.winners) {
+    if (left.checkins) {
       return {
         ok: false, code: 'leftover', title: '偵測到之前留下的資料', leftover: left,
         message: leftoverText_(left) + (CALLER.web
@@ -209,11 +215,19 @@ function lockPool_() {
   };
 }
 
+const OLD_DRAW = '還有之前的抽獎紀錄';
+
+// 鎖定時得獎名單與操作紀錄都要是空的，舊紀錄才不會混進這次抽獎
+function oldDrawIssues_() {
+  const n = Math.max(sheet_(SHEET.WINNERS).getLastRow() - 1, appliedOps_().length, 0);
+  return n ? [{ level: '錯誤', item: OLD_DRAW, detail: '要先清除資料', blocksLock: true }] : [];
+}
+
 // 呼叫前要持有 Script Lock
 function lockLocked_() {
   if (currentState_() !== STATE.CLOSED) return { ok: false, issues: [], reason: '狀態已經被別人改成「' + currentState_() + '」。' };
   for (let i = 0; i < 10 && flushLocked_() > 0; i++) { /* 寫完截止前最後幾筆 */ }
-  const issues = runChecks_({ people: true, prizes: true });
+  const issues = oldDrawIssues_().concat(runChecks_({ people: true, prizes: true }));
   const blocking = issues.filter(x => x.blocksLock);
   if (blocking.length) {
     return { ok: false, issues: issues, reason: '有 ' + blocking.length + ' 個問題要先處理：\n・' + blocking.map(x => x.item).join('\n・') };
@@ -224,7 +238,9 @@ function lockLocked_() {
   const snap = sheet_(SHEET.SNAPSHOT);
   snap.clearContents();
   snap.getRange(1, 1, 1, SNAPSHOT_HEADERS.length).setValues([SNAPSHOT_HEADERS]);
-  snap.getRange('A:A').setNumberFormat('@');
+  snap.getRange('A:D').setNumberFormat('@');
+  const win = sheet_(SHEET.WINNERS);
+  [WC.PRIZE, WC.UNIT, WC.ID, WC.NAME].forEach(c => win.getRange(2, c, win.getMaxRows() - 1, 1).setNumberFormat('@'));
   if (pool.length) snap.getRange(2, 1, pool.length, SNAPSHOT_HEADERS.length).setValues(pool.map(p => [p.id, p.unit, p.name, p.display]));
 
   const prizeSheet = sheet_(SHEET.PRIZES);
@@ -260,7 +276,9 @@ function unlockPool_() {
   }
   const bad = stateError_(STATE.LOCKED, '解除鎖定');
   if (bad) return bad;
+  if (appliedOps_().length) return { ok: false, code: 'badState', title: '不能解除鎖定', message: '前台已經抽出得獎人，名單不能再改。' };
   const t = transition_(STATE.LOCKED, STATE.CLOSED, '解除鎖定', () => {
+    if (appliedOps_().length) throw new Error('前台已經抽出得獎人，不能解除鎖定');
     sheet_(SHEET.PRIZES).getProtections(SpreadsheetApp.ProtectionType.SHEET)
       .filter(p => p.getDescription().indexOf('摸彩系統') === 0)
       .forEach(p => p.remove());

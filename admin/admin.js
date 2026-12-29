@@ -53,6 +53,7 @@ let layoutState = '';
 let stepsState = '';    // 區塊展開狀態對應的階段
 let wins = null;          // 得獎名單，null 是還沒讀取
 let winSig = '';         // 讀取時的已抽數量，變了就重讀
+let audit = null;         // 得獎名單跟抽獎紀錄不一致的地方，空陣列是一致
 let winSeq = 0;
 let winBusy = false;
 let refreshSeq = 0;
@@ -344,7 +345,7 @@ function renderAlerts() {
   const a = [];
   if (!S.deployed && !(S.guide && S.state === '準備中')) a.push('還沒完成初始化（部署 ID 未設定），請系統管理者執行「活動前 › 初始化」。');
   if (S.snapshot.prizeChanged && S.state !== '已鎖定') a.push('獎項在鎖定後被修改，前台會拒絕抽獎。還沒開抽：解除鎖定 → 重新鎖定。已經開抽：把獎項分頁改回原樣。');
-  if (S.stage.rejected > 0) a.push('舊前台補寫被拒 ' + S.stage.rejected + ' 筆：換電腦接手後，舊的那台有結果沒寫進來，請以台下看到的結果在得獎名單人工補登。');
+  if (S.stage.rejected > 0) a.push('有 ' + S.stage.rejected + ' 筆抽獎結果沒有收下：可能是換電腦後舊的那台補傳，或結果不合抽獎規則。請拿台下看到的結果跟得獎名單核對。');
   if (S.errors10 > 0) a.push('最近 10 分鐘有 ' + S.errors10 + ' 次系統錯誤，請通知系統管理者看 Log 分頁。');
   $('alerts').innerHTML = a.map(t => '<div class="alert">' + esc(t) + '</div>').join('');
 }
@@ -455,6 +456,7 @@ async function loadWinners(sig) {
     if (seq !== winSeq) return false;
     if (!r.ok) { toast(r.message, true); return false; }
     wins = r.winners;
+    audit = r.audit || null;
     if (sig != null) winSig = sig;
     drawWinners();
     return true;
@@ -491,6 +493,10 @@ function winGroups(list) {
 function drawWinners() {
   const list = wins.filter(w => !w.voided || $('winVoid').checked);
   const valid = wins.filter(w => !w.voided).length;
+  $('winAudit').hidden = !audit || (!wins.length && !audit.length);
+  $('winAudit').className = 'win-audit' + (audit && audit.length ? ' bad' : '');
+  $('winAudit').innerHTML = !audit ? '' : !audit.length ? '✓ 已核對：名單跟抽獎紀錄完全一致，沒有人重複得獎。'
+    : '<b>名單跟抽獎紀錄有 ' + audit.length + ' 處不一致，請先核對再發獎</b><ul>' + audit.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>';
   $('winCsv').disabled = !wins.length;
   $('winPrint').disabled = !valid;
   $('winList').innerHTML = !list.length ? '<p class="muted">還沒有得獎人。</p>' : '<p class="muted small">共 ' + valid + ' 位得獎人</p>' + winGroups(list).map(g =>
@@ -555,7 +561,7 @@ function renderStage() {
     ['目前獎項', st.prize || '—', ''],
     ['待同步筆數', st.pending, st.pending > 0 ? 'bad' : ''],
     ['最後回報', ago + (stale && st.active ? '（前台可能斷線，可以繼續抽，連回來會自動補上）' : ''), stale && st.active ? 'bad' : ''],
-    ['舊前台補寫被拒', st.rejected ? st.rejected + ' 筆' : '—', st.rejected ? 'bad' : ''],
+    ['沒有收下的結果', st.rejected ? st.rejected + ' 筆' : '—', st.rejected ? 'bad' : ''],
   ];
   $('stageInfo').innerHTML = rows.map(r => '<dt>' + esc(r[0]) + '</dt><dd class="' + r[2] + '">' + esc(r[1]) + '</dd>').join('');
   $('forceHome').disabled = S.state === '已結束';

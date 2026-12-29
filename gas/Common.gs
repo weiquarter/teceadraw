@@ -2,7 +2,7 @@
 
 const API_VERSION = 1;
 // 每次推送新程式就加一，用來判斷部署是不是最新版本
-const BUILD = 23;
+const BUILD = 24;
 
 const SHEET = {
   CONSOLE: '控制台',
@@ -105,8 +105,12 @@ function sysSet_(key, value) {
   const last = sh.getLastRow();
   const keys = last ? sh.getRange(1, 1, last, 1).getValues().map(r => String(r[0]).trim()) : [];
   const i = keys.indexOf(key);
-  if (i >= 0) sh.getRange(i + 1, 2).setValue(value);
-  else sh.appendRow([key, value]);
+  const row = i >= 0 ? i + 1 : last + 1;
+  if (i < 0) sh.getRange(row, 1).setValue(key);
+  const cell = sh.getRange(row, 2);
+  // 文字用純文字格式存，檢查碼長得像數字時才不會被試算表轉掉
+  if (typeof value === 'string') cell.setNumberFormat('@');
+  cell.setValue(value);
 }
 
 function currentState_() {

@@ -637,6 +637,10 @@ function block(kind, data) {
       ${pending ? `<p>⚠️ 這台還有 ${pending} 筆抽獎結果沒有寫進 Sheet，請通知後台以台下結果人工核對。</p>` : ''}</div>`;
   } else if (kind === 'badKey') {
     $blocker.innerHTML = '<div><h2>前台連結已失效</h2><p>請向後台索取新的前台專屬連結（摸彩系統 › 活動前 › 產生連結）。</p></div>';
+  } else if (kind === 'otherTab') {
+    $blocker.innerHTML = '<div><h2>這台電腦已經開著抽獎畫面</h2><p>請用原本那個分頁繼續抽，把這個分頁關掉。<br>原本的分頁關掉後，這裡會自動接手。</p></div>';
+  } else if (kind === 'conflict') {
+    $blocker.innerHTML = `<div><h2>剛才的結果沒有算數</h2><p>${esc(data)}</p><p>請先暫停，通知後台核對得獎名單，再按 F5 重新載入，從紀錄上的進度繼續。</p></div>`;
   } else if (kind === 'badLink') {
     $blocker.innerHTML = '<div><h2>連結不完整</h2><p>請用 Sheet「摸彩系統 › 活動前 › 產生連結」裡的前台專屬連結開啟。</p></div>';
   } else if (kind === 'outdated') {
@@ -753,6 +757,7 @@ async function keyLost() {
 
 function onBeat(r) {
   if (r.rejected) { updateStatus(); return; }
+  if (r.conflict) { stopAllRolls(); block('conflict', r.conflict.message); return; }
   if (!r.ok) { if (r.code === 'badKey') keyLost(); else if (r.code === 'badAction') block('outdated'); return; }
   if (r.apiVersion && r.apiVersion !== 1) { block('apiVersion', r.apiVersion); return; }
   const wasState = U.sysState;
@@ -798,7 +803,7 @@ function fullscreen() {
 window.addEventListener('keydown', e => {
   const k = e.key;
   // 抽獎頁與回看頁攔截重新整理
-  if ((k === 'F5' || ((e.ctrlKey || e.metaKey) && (k === 'r' || k === 'R'))) && (U.page === 'draw' || U.page === 'recall')) {
+  if (!U.blocked && (k === 'F5' || ((e.ctrlKey || e.metaKey) && (k === 'r' || k === 'R'))) && (U.page === 'draw' || U.page === 'recall')) {
     e.preventDefault(); toast('抽獎頁不能重新整理，請先回到主頁'); return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -830,6 +835,20 @@ async function wake() {
 }
 document.addEventListener('visibilitychange', wake);
 
+// 同一個瀏覽器只讓一個分頁抽獎，兩個分頁會共用代號與進度而互相蓋掉
+function onlyTab() {
+  if (!navigator.locks) return Promise.resolve(true);
+  return new Promise(resolve => {
+    let waited = false;
+    navigator.locks.request('td-stage:' + E, () => {
+      if (waited) location.reload();
+      resolve(true);
+      return new Promise(() => {});
+    });
+    setTimeout(() => { waited = true; resolve(false); }, 1500);
+  });
+}
+
 // ── 啟動 ───────────────────────────────────────────────
 async function start() {
   window.addEventListener('resize', scale);
@@ -837,6 +856,7 @@ async function start() {
   focusCheck();
   wake();
   if (!/^[\w-]{20,}$/.test(E) || !K) { block('badLink'); return; }
+  if (!(await onlyTab())) { block('otherTab'); return; }
   Sync.on('status', updateStatus);
   Sync.on('beat', onBeat);
   go('home');

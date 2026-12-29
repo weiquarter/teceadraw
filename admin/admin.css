@@ -292,3 +292,6 @@ dialog h3 { margin: 0 0 10px; font-size: 19px; }
   .win-print th:nth-child(4) { width: 34mm; }
   .win-print tr { break-inside: avoid; }
 }
+.win-audit { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; background: #E3F3EA; color: #1F5B3F; }
+.win-audit.bad { background: #FDE7E4; color: #8A1C0B; }
+.win-audit ul { margin: 6px 0 0; padding-left: 20px; }

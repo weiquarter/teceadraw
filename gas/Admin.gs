@@ -113,7 +113,9 @@ function guideOf_(s, undone) {
 
   if (s.state === STATE.PREP) {
     if (!s.deployed) block('還沒完成初始化', '請系統管理者在 Sheet 執行「活動前 › 初始化」');
-    if (s.leftover && (s.leftover.checkins || s.leftover.winners)) {
+    if (s.leftover && s.leftover.winners) {
+      block('得獎名單有 ' + s.leftover.winners + ' 筆舊紀錄', '到「活動準備 › 彩排」按「清除資料」');
+    } else if (s.leftover && s.leftover.checkins) {
       warn(leftoverText_(s.leftover).replace(/。$/, ''),
         '按「開始報到」時可以選「保留並開始」，或請系統管理者在 Sheet 執行「進階 › 清除資料」後再按一次開始報到');
     }
@@ -152,7 +154,7 @@ function lockPrecheck_() {
   const cache = CacheService.getScriptCache();
   const hit = cache.get('lockchk');
   if (hit) return JSON.parse(hit);
-  const issues = runChecks_({ people: true, prizes: true, images: false })
+  const issues = oldDrawIssues_().concat(runChecks_({ people: true, prizes: true, images: false }))
     .filter(x => x.blocksLock)
     .map(x => ({ item: x.item, detail: x.detail }));
   cache.put('lockchk', JSON.stringify(issues), LOCK_CHECK_TTL);
@@ -160,6 +162,7 @@ function lockPrecheck_() {
 }
 
 function lockFix_(item) {
+  if (item === OLD_DRAW) return '到「活動準備 › 彩排」按「清除資料」，再重新報到';
   if (item === '工號重複') return '到 Sheet「人員」分頁找出這幾列，修正打錯的工號，或把多出來的那一列登錄狀態改成「移除」';
   if (item === '獎項資料有誤') return '到「活動準備 › 獎項」修正；已截止報到的話，要先重新開放報到';
   if (item === '獎項分頁沒有任何獎項') return '到「活動準備 › 獎項」填寫；已截止報到的話，要先重新開放報到';
@@ -183,8 +186,18 @@ function winnerCounts_() {
 
 // ── 得獎名單 ─────────────────────────────────────────
 
-// 依獎項排序，作廢的排在各獎項最後；只讀取，不動 Sheet 上的順序
+// 依獎項排序，作廢的排在各獎項最後；只讀取，不動 Sheet 上的順序。持有鎖才讀，避免讀到寫一半的名單
 function adminWinners_() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    return readWinners_();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function readWinners_() {
   const sh = sheet_(SHEET.WINNERS);
   const last = sh.getLastRow();
   const desc = {};
@@ -195,7 +208,7 @@ function adminWinners_() {
   })).filter(x => x.prize || x.id);
   const num = (v, none) => (v === '' || isNaN(Number(v)) ? none : Number(v));
   rows.sort((a, b) => num(a.sort, 9999) - num(b.sort, 9999) || (a.voided ? 1 : 0) - (b.voided ? 1 : 0) || num(a.seq, 0) - num(b.seq, 0));
-  return { ok: true, winners: rows };
+  return { ok: true, winners: rows, audit: auditWinners_(rows) };
 }
 
 // row 要跟工號、獎項、序號都對得上才寫，避免寫到別人

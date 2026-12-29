@@ -153,8 +153,13 @@ function apiRecordDraw_(p) {
     // 上次寫到一半的操作先補完，再寫新的
     const known = {};
     const logged = appliedOps_();
-    logged.forEach(o => { known[o.op.id] = true; });
+    logged.forEach(o => { known[o.op.id] = o.op; });
     const fresh = ops.filter(o => o && o.id && !known[o.id]);
+    const why = checkOps_(ops, known, logged, fresh, prizes);
+    if (why) {
+      rejectOps_(sh, code, fresh.length ? fresh : ops, why);
+      return { ok: false, code: 'conflict', message: '抽獎結果沒有收下：' + why };
+    }
     const unfinished = logged.filter(o => !o.done);
     if (unfinished.length || fresh.length) applyOps_(unfinished, fresh, prizes, code, state);
     if (fresh.some(o => o.t === 'draw')) log_('recordDraw', true, Date.now() - t0, fresh.length + ' 筆', code);
@@ -167,13 +172,105 @@ function apiRecordDraw_(p) {
   }
 }
 
+// 抽獎規則：只有抽獎池裡的人能中、每人最多一次（作廢過也不能再中）、每格同時只有一位
+function drawRules_(prizes, inPool) {
+  const slots = {};
+  const used = {};
+  return {
+    slots: slots,
+    // 套用一筆操作；不合規則回傳原因，不改變狀態
+    step: o => {
+      const prize = prizes[o.p];
+      if (!prize) return '沒有這個獎項';
+      if (o.t === 'complete') return '';
+      const s = Number(o.s);
+      if (!(s >= 0 && s < prize.qty && Math.floor(s) === s)) return prize.name + ' 沒有第 ' + (s + 1) + ' 份';
+      const key = o.p + '|' + s;
+      const id = String(o.w);
+      const cur = slots[key];
+      const last = cur && cur[cur.length - 1];
+      if (o.t === 'draw') {
+        if (!inPool[id]) return '工號 ' + id + ' 不在抽獎池';
+        if (used[id]) return '工號 ' + id + ' 已經被抽中過';
+        if (last && !last.voided) return prize.name + ' 第 ' + (s + 1) + ' 份已經有得獎人';
+        used[id] = true;
+        (slots[key] = cur || []).push({ id: id, voided: false });
+        return '';
+      }
+      if (o.t !== 'void' && o.t !== 'unvoid') return '未知的操作';
+      if (!last || last.id !== id || last.voided !== (o.t === 'unvoid')) return prize.name + ' 第 ' + (s + 1) + ' 份的作廢狀態對不上';
+      last.voided = o.t === 'void';
+      return '';
+    },
+  };
+}
+
+function snapshotPool_() {
+  const sh = sheet_(SHEET.SNAPSHOT);
+  const last = sh.getLastRow();
+  const out = {};
+  if (last >= 2) sh.getRange(2, 1, last - 1, 3).getValues().forEach(r => { out[String(r[0])] = { unit: String(r[1]), name: String(r[2]) }; });
+  return out;
+}
+
+// 新操作接在已收下的紀錄後面檢查；有一筆不合規則就整批不收，回傳原因
+function checkOps_(ops, known, logged, fresh, prizes) {
+  const same = (a, b) => ['t', 'p', 's', 'w', 'at'].every(k => a[k] === b[k]);
+  if (ops.some(o => o && known[o.id] && !same(o, known[o.id]))) return '操作編號重複';
+  if (!fresh.length) return '';
+  const rules = drawRules_(prizes, snapshotPool_());
+  logged.forEach(x => rules.step(x.op));
+  for (let i = 0; i < fresh.length; i++) {
+    const why = rules.step(fresh[i]);
+    if (why) return why;
+  }
+  return '';
+}
+
+// 用操作紀錄重算一次得獎人，跟得獎名單逐筆比對，回傳不一致的說明；rows 是 adminWinners_ 的內容
+function auditWinners_(rows) {
+  const out = [];
+  const prizes = sortedPrizes_();
+  const pool = snapshotPool_();
+  const ids = Object.keys(pool);
+  const saved = String(sysGet_('名單檢查碼') || '');
+  if (saved && poolHash_(ids.map(id => ({ id: id }))) !== saved) out.push('鎖定的抽獎名單被改過，跟鎖定時的檢查碼不同');
+  const logged = appliedOps_();
+  if (logged.some(x => !x.done)) out.push('有結果還沒寫完，前台下一次傳送時會補完');
+  const rules = drawRules_(prizes, pool);
+  logged.forEach(x => { const why = rules.step(x.op); if (why) out.push('抽獎紀錄有問題：' + why); });
+
+  const want = {};
+  Object.keys(rules.slots).forEach(k => {
+    const at = k.split('|');
+    const prize = prizes[at[0]];
+    rules.slots[k].forEach(x => { want[[prize.sort, Number(at[1]) + 1, x.id].join('|')] = { prize: prize, seq: Number(at[1]) + 1, id: x.id, voided: x.voided }; });
+  });
+  const seen = {};
+  rows.forEach(r => {
+    const key = [r.sort, r.seq, r.id].join('|');
+    const label = r.prize + ' 第 ' + r.seq + ' 份 ' + r.name + '（' + r.id + '）';
+    const w = want[key];
+    if (seen[key]) out.push(label + '：重複列出');
+    else if (!w) out.push(label + '：抽獎紀錄裡沒有這一筆');
+    else if (w.voided !== r.voided) out.push(label + '：抽獎紀錄是' + (w.voided ? '作廢' : '有效') + '，名單上不同');
+    else if (pool[r.id].name !== r.name || pool[r.id].unit !== r.unit || w.prize.name !== r.prize) out.push(label + '：姓名、單位或獎項跟鎖定時不同');
+    seen[key] = true;
+  });
+  Object.keys(want).filter(k => !seen[k]).forEach(k => {
+    const w = want[k];
+    out.push(w.prize.name + ' 第 ' + w.seq + ' 份 ' + pool[w.id].name + '（' + w.id + '）：名單上少了這一筆');
+  });
+  return out;
+}
+
 function rejectOps_(sh, code, ops, reason) {
   const now = new Date();
   const oplog = oplogSheet_();
   ops.forEach(o => oplog.appendRow([String(o.id || ''), JSON.stringify(o), now, code, '拒絕：' + reason]));
   const n = Number(sh.getRange(ST.REJECTED, 2).getValue()) || 0;
   sh.getRange(ST.REJECTED, 2, 2, 1).setValues([[n + ops.length], [now]]);
-  log_('recordDraw', false, null, ops.length + ' 筆', code, '舊前台補寫被拒絕：' + reason);
+  log_('recordDraw', false, null, ops.length + ' 筆', code, '抽獎結果被拒絕：' + reason);
 }
 
 function oplogSheet_() {

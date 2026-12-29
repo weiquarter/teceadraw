@@ -64,7 +64,7 @@
 
     // 新操作：先存本機，再嘗試補寫
     function enqueue(op) {
-      op.id = code + '-' + (++opSeq);
+      op.id = code + '-' + (++opSeq) + '-' + crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
       op.at = Date.now();
       store.set('opSeq', opSeq);
       pending.push(op);
@@ -106,6 +106,13 @@
         } else if (r.code === 'notActive') {
           setReplaced();
           lastError = r.message;
+        } else if (r.code === 'conflict') {
+          // 後端沒有收下：丟掉本機的結果，重新載入後以 Sheet 為準
+          pending = [];
+          store.set('pending', pending);
+          store.set('lastLoad', null);
+          lastError = '';
+          emit('beat', { conflict: r });
         } else {
           lastError = r.message || r.code;
           emit('beat', { rejected: r });
@@ -168,7 +175,8 @@
       }
     }
 
-    addEventListener('online', () => { flush(); beat(); });
+    let running = false;
+    addEventListener('online', () => { if (running) { flush(); beat(); } });
 
     return {
       get code() { return code; },
@@ -179,7 +187,7 @@
       recall: (key, fallback) => store.get('ui:' + key, fallback),
       on: (type, fn) => listeners[type].push(fn),
       load, asset, enqueue, flush, resetForVersion,
-      start: () => beat(),
+      start: () => { running = true; beat(); },
       beatNow: () => beat(),
     };
   }
