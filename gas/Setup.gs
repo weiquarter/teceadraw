@@ -1,4 +1,4 @@
-/** 活動前與進階：建立範本結構與控制台、初始化（資料夾＋部署檢查）、產生連結、資料檢查、模擬全員報到、清除資料、重新產生前台與後台連結。 */
+/** 活動前與進階：建立範本結構與控制台、初始化（資料夾＋部署檢查）、產生連結、資料檢查、模擬全員報到、清除資料、重新產生各種連結。 */
 
 function settingRows_() {
   return [
@@ -191,6 +191,7 @@ function setupTemplate() {
   });
   ss.setActiveSheet(ss.getSheetByName(SHEET.CONSOLE));
   ss.moveActiveSheet(1);
+  recordSheetId_();
   Logger.log(created.length ? '已建立：' + created.join('、') : '所有分頁都已存在，沒有變更');
 }
 
@@ -295,6 +296,8 @@ function ensureRows_(sh, n) {
 // ── 初始化 ───────────────────────────────────────────
 
 function menuInit() {
+  if (isCopy_() && !setupCopyDialog_()) return;
+  recordSheetId_();
   const folders = ensureFolders_();
   const t = HtmlService.createTemplateFromFile('InitDialog');
   t.folders = folders;
@@ -304,6 +307,8 @@ function menuInit() {
 
 // 在 Sheet 所在的資料夾建立「素材」「備份」，已建立過就沿用
 function ensureFolders_() {
+  const copy = copyError_();
+  if (copy) throw new Error(copy.message);
   const file = DriveApp.getFileById(SpreadsheetApp.getActive().getId());
   const parents = file.getParents();
   if (!parents.hasNext()) throw new Error('找不到這份 Sheet 所在的資料夾');
@@ -314,8 +319,12 @@ function ensureFolders_() {
     const id = sysGet_(key);
     if (id) { try { folder = DriveApp.getFolderById(id); } catch (e) { folder = null; } }
     if (!folder) {
-      const it = parent.getFoldersByName(name);
-      folder = it.hasNext() ? it.next() : parent.createFolder(name);
+      if (sysGet_('獨立資料夾') === '是') {
+        folder = parent.createFolder(name + '（' + SpreadsheetApp.getActive().getName() + '）');
+      } else {
+        const it = parent.getFoldersByName(name);
+        folder = it.hasNext() ? it.next() : parent.createFolder(name);
+      }
       sysSet_(key, folder.getId());
     }
     if (name === '素材') setFolderLink_(folder.getId());
@@ -369,6 +378,8 @@ function checkDeployment_(id) {
 // ── 產生連結 ─────────────────────────────────────────
 
 function menuLinks() {
+  const copy = copyError_();
+  if (copy) { showResult_(copy); return; }
   const id = sysGet_('部署ID');
   if (!id) {
     SpreadsheetApp.getUi().alert('請先完成「摸彩系統 › 活動前 › 初始化」。');
@@ -442,14 +453,7 @@ function clearDataConfirmed(text, backup) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    clearBelowHeader_(SHEET.PEOPLE, PC.TIME, 2);
-    clearBelowHeader_(SHEET.PRIZES, PZ.STATUS, 1);
-    clearBelowHeader_(SHEET.WINNERS, 1, WINNER_HEADERS.length);
-    [SHEET.STAGE, SHEET.SNAPSHOT, SHEET.OPLOG].forEach(n => sheet_(n).clearContents());
-    discardPendingCheckins_();
-    removeSystemProtections_();
-    ['名單檢查碼', '獎項檢查碼', '抽獎池人數', '獎項鎖定後變更', '鎖定時間'].forEach(k => sysSet_(k, ''));
-    sysSet_('系統狀態', STATE.PREP);
+    clearEventData_();
     SpreadsheetApp.flush();
     invalidateConfig_();
     markPeopleDirty_();
@@ -461,6 +465,18 @@ function clearDataConfirmed(text, backup) {
     lock.releaseLock();
   }
   return { ok: true, message: '已清除，系統回到「準備中」。' + (backupName ? '\n備份檔：' + backupName : '') };
+}
+
+// 報到、抽獎結果與鎖定資料，呼叫前要持有 Script Lock
+function clearEventData_() {
+  clearBelowHeader_(SHEET.PEOPLE, PC.TIME, 2);
+  clearBelowHeader_(SHEET.PRIZES, PZ.STATUS, 1);
+  clearBelowHeader_(SHEET.WINNERS, 1, WINNER_HEADERS.length);
+  [SHEET.STAGE, SHEET.SNAPSHOT, SHEET.OPLOG].forEach(n => sheet_(n).clearContents());
+  discardPendingCheckins_();
+  removeSystemProtections_();
+  ['名單檢查碼', '獎項檢查碼', '抽獎池人數', '獎項鎖定後變更', '鎖定時間'].forEach(k => sysSet_(k, ''));
+  sysSet_('系統狀態', STATE.PREP);
 }
 
 // ── 模擬全員報到、重新產生前台連結 ────────────────────

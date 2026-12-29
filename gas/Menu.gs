@@ -26,6 +26,8 @@ function onOpen() {
       .addItem('重新產生後台連結', 'menuRegenAdminKey')
       .addItem('重新產生活動準備連結', 'menuRegenPrepKey'))
     .addToUi();
+  // 只有檢視權限時不能寫入，選單照樣要出現
+  try { checkCopyOnOpen_(); } catch (err) { console.error(err); }
 }
 
 // 直接在 Sheet 打字時，讓 API 的快取知道要重讀；鎖定後改獎項要標記
@@ -74,6 +76,8 @@ function menuStartCheckin() {
 
 // keepLeftover 為 true 時，不再提醒彩排留下的資料
 function startCheckin_(keepLeftover) {
+  const copy = copyError_();
+  if (copy) return copy;
   if (!sysGet_('部署ID')) {
     return { ok: false, code: 'notInit', title: '還沒完成部署設定', message: '請先由系統管理者執行「摸彩系統 › 活動前 › 初始化」。' };
   }
