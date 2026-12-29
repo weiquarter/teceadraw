@@ -12,6 +12,7 @@ function routes_() {
     stageAsset: apiStageAsset_,
     recordDraw: apiRecordDraw_,
     admin: apiAdmin_,
+    prep: apiPrep_,
   };
 }
 

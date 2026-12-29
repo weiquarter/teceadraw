@@ -17,6 +17,10 @@
 </head>
 <body>
   <? if (warning) { ?><div class="warn" style="white-space:pre-wrap;margin-bottom:8px"><?= warning ?></div><? } ?>
+  <h3>活動準備連結（只給承辦人）</h3>
+  <div class="url"><input id="pr" readonly value="<?= prepUrl ?>"><button type="button" data-copy="pr">複製</button></div>
+  <div class="warn">活動前填名單、獎項、圖片，以及彩排與清除資料都在這個網頁。拿到的人看得到完整名單，也能清除資料，請只給承辦人；懷疑外流時用「進階 › 重新產生活動準備連結」。</div>
+
   <h3>報到連結（給所有員工）</h3>
   <div class="url"><input id="ci" readonly value="<?= checkinUrl ?>"><button type="button" data-copy="ci">複製</button></div>
   <div class="qr">

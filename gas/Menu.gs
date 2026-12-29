@@ -23,7 +23,8 @@ function onOpen() {
       .addItem('模擬全員報到', 'menuSimulateCheckin')
       .addItem('清除資料', 'menuClearData')
       .addItem('重新產生前台連結', 'menuRegenStageKey')
-      .addItem('重新產生後台連結', 'menuRegenAdminKey'))
+      .addItem('重新產生後台連結', 'menuRegenAdminKey')
+      .addItem('重新產生活動準備連結', 'menuRegenPrepKey'))
     .addToUi();
 }
 

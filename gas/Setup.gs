@@ -374,15 +374,27 @@ function menuLinks() {
     SpreadsheetApp.getUi().alert('請先完成「摸彩系統 › 活動前 › 初始化」。');
     return;
   }
-  const base = pagesBase_();
+  const links = eventLinks_(id);
   const t = HtmlService.createTemplateFromFile('LinksDialog');
-  t.checkinUrl = base + '/checkin/?e=' + encodeURIComponent(id);
-  t.stageUrl = base + '/stage/?e=' + encodeURIComponent(id) + '&k=' + encodeURIComponent(stageKey_());
-  t.adminUrl = base + '/admin/?e=' + encodeURIComponent(id) + '&k=' + encodeURIComponent(adminKey_());
+  t.checkinUrl = links.checkin;
+  t.stageUrl = links.stage;
+  t.adminUrl = links.admin;
+  t.prepUrl = pagesBase_() + '/prep/?e=' + encodeURIComponent(id) + '&k=' + encodeURIComponent(prepKey_());
   t.title = String(readKeyValue_(SHEET.SETTINGS)['活動名稱'] || '');
   const chk = checkDeployment_(id);
   t.warning = chk.ok ? (chk.warn || '') : '⚠️ ' + chk.message + '\n連結可能無法使用，請先重新執行「活動前 › 初始化」。';
   SpreadsheetApp.getUi().showModalDialog(t.evaluate().setWidth(620).setHeight(760), '產生連結');
+}
+
+// 報到、前台、後台三個連結
+function eventLinks_(id) {
+  const base = pagesBase_();
+  const e = '/?e=' + encodeURIComponent(id);
+  return {
+    checkin: base + '/checkin' + e,
+    stage: base + '/stage' + e + '&k=' + encodeURIComponent(stageKey_()),
+    admin: base + '/admin' + e + '&k=' + encodeURIComponent(adminKey_()),
+  };
 }
 
 function stageKey_() {
@@ -411,18 +423,21 @@ function menuClearData() {
   SpreadsheetApp.getUi().showModalDialog(html, '清除資料');
 }
 
-// 清除對話框呼叫
+// 整份 Sheet 複製到「備份」資料夾，回傳檔名
+function backupSheet_() {
+  ensureFolders_();
+  const ss = SpreadsheetApp.getActive();
+  const name = ss.getName() + '_備份_' + Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyyMMdd-HHmmss');
+  DriveApp.getFileById(ss.getId()).makeCopy(name, DriveApp.getFolderById(sysGet_('備份資料夾ID')));
+  return name;
+}
+
+// 清除對話框與活動準備網頁呼叫
 function clearDataConfirmed(text, backup) {
   if (String(text || '').trim() !== '確定清除') return { ok: false, message: '輸入的文字不對，沒有清除任何資料。' };
   const t0 = Date.now();
   let backupName = '';
-  if (backup) {
-    ensureFolders_();
-    const folder = DriveApp.getFolderById(sysGet_('備份資料夾ID'));
-    const ss = SpreadsheetApp.getActive();
-    backupName = ss.getName() + '_備份_' + Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyyMMdd-HHmmss');
-    DriveApp.getFileById(ss.getId()).makeCopy(backupName, folder);
-  }
+  if (backup) backupName = backupSheet_();
 
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -506,6 +521,16 @@ function menuRegenAdminKey() {
   PropertiesService.getScriptProperties().deleteProperty('ADMIN_KEY');
   adminKey_();
   log_('重新產生後台連結', true, null, '');
+  menuLinks();
+}
+
+function menuRegenPrepKey() {
+  const ui = SpreadsheetApp.getUi();
+  const r = ui.alert('重新產生活動準備連結？', '舊的活動準備連結會立刻失效，正在準備資料的人要改開新連結。', ui.ButtonSet.YES_NO);
+  if (r !== ui.Button.YES) return;
+  PropertiesService.getScriptProperties().deleteProperty('PREP_KEY');
+  prepKey_();
+  log_('重新產生活動準備連結', true, null, '');
   menuLinks();
 }
 

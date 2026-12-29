@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>摸彩系統 活動準備</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Huninn&family=Noto+Sans+TC:wght@400;500;700&family=Nunito:wght@700;800&display=swap">
+<link rel="stylesheet" href="../admin/admin.css">
+<link rel="stylesheet" href="prep.css">
+</head>
+<body>
+<header class="top no-print">
+  <div class="brand">
+    <span class="tag">活動準備</span>
+    <h1 id="title">載入中…</h1>
+  </div>
+  <div class="top-right">
+    <span class="state-chip" id="stateChip" hidden></span>
+    <button type="button" class="chip" id="reload">重新整理</button>
+    <button type="button" class="chip" id="who">操作者：—</button>
+  </div>
+</header>
+
+<div class="block no-print" id="block" hidden></div>
+<div class="loading no-print" id="loading">正在讀取資料…</div>
+
+<div class="prep no-print" id="app" hidden>
+  <nav class="side" aria-label="準備步驟"><ol id="nav"></ol></nav>
+  <main class="stage">
+    <p class="note state-note" id="stateNote" hidden></p>
+    <section id="view"></section>
+    <div class="foot" id="foot"></div>
+  </main>
+</div>
+
+<div class="savebar no-print" id="saveBar" hidden>
+  <span id="saveText"></span>
+  <button type="button" class="btn" id="saveUndo">放棄修改</button>
+  <button type="button" class="btn primary" id="saveBtn">儲存</button>
+</div>
+
+<div class="poster" id="poster" aria-hidden="true"></div>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlgForm">
+    <h3 id="dlgTitle"></h3>
+    <div id="dlgBody"></div>
+    <p class="err" id="dlgErr" hidden></p>
+    <div class="dlg-btns" id="dlgBtns"></div>
+  </form>
+</dialog>
+<div class="toasts no-print" id="toasts" aria-live="polite"></div>
+
+<script src="../vendor/qrcode.js"></script>
+<script src="paste.js"></script>
+<script src="prep.js"></script>
+</body>
+</html>
