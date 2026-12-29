@@ -7,6 +7,7 @@ const STALE_SEC = 15;
 const REQUIRED_BUILD = 15;
 const TABS_BUILD = 20;
 const BACK_BUILD = 21;
+const WIN_BUILD = 22;
 const STATES = ['準備中', '報到中', '已截止', '已鎖定', '抽獎中', '已結束'];
 
 // 各階段的說明：是什麼、員工看到什麼、前台看到什麼、你現在要做什麼
@@ -16,19 +17,19 @@ const STAGE_TEXT = {
   '已截止': ['報到已經結束，正在確認最後的抽獎名單。', '已報到的人可以查到自己的報到時間；沒報到的人會看到「報到已截止」。', '主頁，還不能抽獎。', '漏報到的人可以用「補報到」補上；名單沒問題後按「鎖定名單」。'],
   '已鎖定': ['抽獎名單已經固定，等前台開始抽獎。', '已報到的人仍可查詢自己的報到狀態。', '已載入名單，按 ? 看到的名單版本要跟這裡一樣。', '請前台確認版本號一致；前台抽出第一位就會自動進入「抽獎中」。要改名單或獎項，先按「解除鎖定」。'],
   '抽獎中': ['前台正在抽獎。', '已報到的人仍可查詢自己的報到狀態。', '依主持人口令抽獎、作廢、補抽。', '貴賓還沒到時，改「下一個要抽的獎項」；留意前台監看是否斷線；全部抽完後按「結束活動」。'],
-  '已結束': ['活動已經結束。', '看到「活動已結束」。', '前台專屬連結已失效。', '得獎名單的整理、列印與備註，請到 Sheet 處理。'],
+  '已結束': ['活動已經結束。', '看到「活動已結束」。', '前台專屬連結已失效。', '到下面的「得獎名單」下載或列印；要註記領獎狀況，按名字旁邊的「備註」。'],
 };
 const MORE_LABELS = ['這個階段是什麼', '員工那邊看到什麼', '前台那邊看到什麼'];
 
 // 各階段展開並排在前面的區塊；其他區塊收合
-const SECTION_ORDER = ['people', 'stats', 'next', 'prizes', 'stage', 'snap', 'checks'];
+const SECTION_ORDER = ['people', 'stats', 'next', 'prizes', 'winners', 'stage', 'snap', 'checks'];
 const OPEN_BY_STATE = {
   '準備中': ['checks', 'prizes'],
   '報到中': ['people', 'stats'],
   '已截止': ['people', 'prizes'],
   '已鎖定': ['stage', 'snap'],
   '抽獎中': ['stage', 'next'],
-  '已結束': [],
+  '已結束': ['winners'],
 };
 const LOCKED_NOTE = { people: '要改請先解除鎖定', prizes: '要改請先解除鎖定' };
 
@@ -50,6 +51,9 @@ let blocked = false;
 let preview = '';        // 預覽中的階段，空白＝看目前階段
 let layoutState = '';
 let stepsState = '';    // 區塊展開狀態對應的階段
+let wins = null;          // 得獎名單，null 是還沒讀取
+let winSig = '';         // 讀取時的已抽數量，變了就重讀
+let winBusy = false;
 let userOpen = {};       // 操作員在這個階段手動展開或收合的區塊
 let layoutOpen = {};     // 程式最後一次設定的展開狀態，用來分辨是不是操作員自己點的
 
@@ -230,6 +234,7 @@ function render() {
   renderPrizes();
   renderStage();
   renderChecks();
+  renderWinners();
   const pb = personBlock(false);
   $('peopleNote').hidden = !pb;
   $('peopleNote').textContent = pb;
@@ -381,6 +386,7 @@ function summaryNote(id) {
   if (id === 'stage') return S.stage.active ? '前台 ' + S.stage.active + (S.stage.page ? '・' + S.stage.page : '') : '還沒有前台開啟';
   if (id === 'checks') return S.checks.rows.length ? S.checks.rows.filter(r => r[0] === '錯誤').length + ' 個錯誤' : '';
   if (id === 'prizes') return S.prizes.length + ' 項';
+  if (id === 'winners') { const n = S.prizes.reduce((a, p) => a + (p.drawn || 0), 0); return n ? n + ' 位' : '還沒有得獎人'; }
   if (id === 'next') return S.nextPrize || (S.defaultNext ? '照排序：' + S.defaultNext : '');
   return '';
 }
@@ -422,6 +428,103 @@ function renderPrizes() {
   }).join('') || '<tr><td colspan="5" class="muted">獎項分頁還沒有獎項</td></tr>';
 }
 
+// ── 得獎名單 ─────────────────────────────────────────
+
+// 展開時才讀取；抽出或作廢後數量改變就重讀
+function renderWinners() {
+  $('sec-winners').hidden = !(S.build >= WIN_BUILD);
+  if ($('sec-winners').hidden || !$('sec-winners').open) return;
+  $('winNote').hidden = !(S.stage.pending > 0);
+  $('winNote').textContent = '前台還有 ' + S.stage.pending + ' 筆結果沒傳上來，名單可能不完整。';
+  const sig = S.state + S.prizes.map(p => p.drawn || 0).join(',');
+  if (sig !== winSig) loadWinners(sig);
+}
+
+async function loadWinners(sig) {
+  if (winBusy) return;
+  winBusy = true;
+  $('winReload').disabled = true;
+  try {
+    const r = await call('winners');
+    if (!r.ok) { toast(r.message, true); return; }
+    wins = r.winners;
+    if (sig != null) winSig = sig;
+    drawWinners();
+  } catch (err) {
+    if (err.message !== 'badKey') toast('得獎名單讀取失敗，請按「更新」再試一次。', true);
+  } finally {
+    winBusy = false;
+    $('winReload').disabled = false;
+  }
+}
+
+// 依獎項分組，同名獎項依排序分開
+function winGroups(list) {
+  const out = [];
+  list.forEach(w => {
+    const k = w.sort + '|' + w.prize;
+    if (!out.length || out[out.length - 1].k !== k) out.push({ k, prize: w.prize, desc: w.desc, rows: [] });
+    out[out.length - 1].rows.push(w);
+  });
+  return out;
+}
+
+function drawWinners() {
+  const list = wins.filter(w => !w.voided || $('winVoid').checked);
+  const valid = wins.filter(w => !w.voided).length;
+  $('winCsv').disabled = !wins.length;
+  $('winPrint').disabled = !valid;
+  $('winList').innerHTML = !list.length ? '<p class="muted">還沒有得獎人。</p>' : '<p class="muted small">共 ' + valid + ' 位得獎人</p>' + winGroups(list).map(g =>
+    '<h3 class="win-h">' + esc(g.prize) + (g.desc ? '<small>' + esc(g.desc) + '</small>' : '') + '</h3>' +
+    g.rows.map(w => '<div class="win' + (w.voided ? ' voided' : '') + '"><b class="win-n">' + esc(w.seq) + '</b><div class="win-who"><b>' + esc(w.name) + '</b> <span>' + esc(w.unit) + '</span> <span class="win-id">' + esc(w.id) + '</span>' +
+      (w.voided ? ' <span class="badge out">作廢</span>' : '') + (w.note ? '<div class="win-note">' + esc(w.note) + '</div>' : '') + '</div>' +
+      '<button type="button" class="btn sm" data-win="' + w.row + '">備註</button></div>').join('')).join('');
+}
+
+async function editWinNote(btn) {
+  const w = wins.find(x => x.row === Number(btn.dataset.win));
+  const ok = await dialog({
+    title: w.name + '・' + w.prize,
+    html: '<label class="field"><span>備註</span><input type="text" id="fNote" maxlength="100" placeholder="例如：已領獎、同事代領" value="' + esc(w.note) + '"></label>',
+    buttons: [{ label: '取消', value: false }, { label: '儲存', value: true, primary: true }],
+    focus: 'fNote',
+  });
+  if (!ok) return;
+  const r = await act(btn, 'winnerNote', { row: w.row, id: w.id, prize: w.prize, seq: w.seq, note: $('fNote').value });
+  if (!r) return;
+  showResult(r);
+  loadWinners();
+}
+
+const today = () => { const d = new Date(); return '' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0'); };
+
+// Excel 直接打開 CSV 時，工號開頭的 0 要寫成 ="0012" 才會留著；其他內容用等號之類開頭的加上單引號，避免變成公式
+function winCsv() {
+  const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const text = v => q(/^[=+\-@\t]/.test(v) ? "'" + v : v);
+  const id = v => (/^[\w-]+$/.test(v) ? q('="' + v + '"') : text(v));
+  const lines = [['獎項排序', '獎項', '獎品說明', '序號', '單位', '工號', '姓名', '狀態', '備註', '抽出時間'].map(q).join(',')]
+    .concat(wins.map(w => [text(w.sort), text(w.prize), text(w.desc), text(w.seq), text(w.unit), id(w.id), text(w.name), q(w.voided ? '作廢' : '有效'), text(w.note), text(w.time)].join(',')));
+  return '\uFEFF' + lines.join('\r\n');
+}
+
+function downloadWinners() {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([winCsv()], { type: 'text/csv;charset=utf-8' }));
+  a.download = '得獎名單_' + (S.title || '活動').replace(/[\\/:*?"<>|]/g, '') + '_' + today() + '.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+// 作廢的不印
+function printWinners() {
+  const list = wins.filter(w => !w.voided);
+  $('winSheet').innerHTML = '<h1>' + esc(S.title) + ' 得獎名單</h1><p>共 ' + list.length + ' 位</p>' + winGroups(list).map(g =>
+    '<table><caption>' + esc(g.prize) + (g.desc ? '　<small>' + esc(g.desc) + '</small>' : '') + '</caption><thead><tr><th>序號</th><th>單位</th><th>工號</th><th>姓名</th><th>備註／簽收</th></tr></thead><tbody>' +
+    g.rows.map(w => '<tr><td>' + esc(w.seq) + '</td><td>' + esc(w.unit) + '</td><td>' + esc(w.id) + '</td><td>' + esc(w.name) + '</td><td>' + esc(w.note) + '</td></tr>').join('') + '</tbody></table>').join('');
+  window.print();
+}
+
 function renderStage() {
   const st = S.stage;
   const lagSec = st.reported ? Math.round((S.now - st.reported + (Date.now() - statusAt)) / 1000) : null;
@@ -450,7 +553,7 @@ function renderChecks() {
 
 // ── 流程 ────────────────────────────────────────────
 
-// 遇到彩排留下的資料：只能「保留並開始」或取消，清除資料要到 Sheet
+// 遇到彩排留下的資料：只能「保留並開始」或取消，清除資料要到「活動準備」
 async function flowStart(btn) {
   let r = await act(btn, 'flow', { act: 'start' });
   if (r && r.code === 'leftover') {
@@ -658,6 +761,12 @@ function bind() {
   };
   $('forceSwitch').onclick = e => forceSwitch(e.currentTarget);
   $('runCheck').onclick = async e => showResult(await act(e.currentTarget, 'check', null, 90000));
+  $('sec-winners').addEventListener('toggle', () => { if (S) renderWinners(); });
+  $('winReload').onclick = () => loadWinners();
+  $('winVoid').onchange = () => { if (wins) drawWinners(); };
+  $('winCsv').onclick = downloadWinners;
+  $('winPrint').onclick = printWinners;
+  $('winList').addEventListener('click', e => { const b = e.target.closest('[data-win]'); if (b) editWinNote(b); });
   $('issues').addEventListener('click', e => { const li = e.target.closest('li'); if (li) li.classList.toggle('open'); });
   $('who').onclick = () => askName(false);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

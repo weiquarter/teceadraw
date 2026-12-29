@@ -330,7 +330,7 @@ function endEvent_() {
   if (!t.ok) return t;
   return {
     ok: true, title: '活動已結束',
-    message: CALLER.web ? '得獎名單的整理、列印與備註，請到 Sheet 處理。' : '列印前請先按「整理得獎名單」。',
+    message: CALLER.web ? '得獎名單可以在下面下載或列印。' : '列印前請先按「整理得獎名單」。',
   };
 }
 

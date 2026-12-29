@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Nunito:wght@700;800&display=swap">
 <link rel="stylesheet" href="admin.css">
 </head>
-<body>
+<body class="admin">
 <header class="top">
   <div class="brand">
     <span class="tag">摸彩系統 後台</span>
@@ -57,7 +57,7 @@
 
   <div class="secs" id="secs">
     <section class="card endnote sec-open" id="endNote" hidden>
-      <p>活動已結束，得獎名單請到 Sheet 整理與列印。</p>
+      <p>活動已結束，得獎名單可以下載或列印。</p>
     </section>
 
     <details class="card sec" id="sec-people" data-sec="people">
@@ -112,6 +112,20 @@
       </div>
     </details>
 
+    <details class="card sec" id="sec-winners" data-sec="winners">
+      <summary><h2>得獎名單</h2><span class="sum-note"></span></summary>
+      <div class="sec-body">
+        <div class="row-btns top-btns">
+          <button type="button" class="btn primary" id="winCsv">下載 Excel 檔</button>
+          <button type="button" class="btn" id="winPrint">列印</button>
+          <button type="button" class="btn" id="winReload">更新</button>
+          <label class="win-void"><input type="checkbox" id="winVoid"> 顯示作廢的</label>
+        </div>
+        <p class="note" id="winNote" hidden></p>
+        <div id="winList"><p class="muted">正在讀取…</p></div>
+      </div>
+    </details>
+
     <details class="card sec" id="sec-stage" data-sec="stage">
       <summary><h2>前台監看</h2><span class="sum-note"></span></summary>
       <div class="sec-body">
@@ -152,6 +166,8 @@
     <div class="dlg-btns" id="dlgBtns"></div>
   </form>
 </dialog>
+
+<div class="win-print" id="winSheet" aria-hidden="true"></div>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 

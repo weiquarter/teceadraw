@@ -182,6 +182,21 @@ main { max-width: 1440px; margin: 0 auto; padding: 20px 28px 60px; }
 .ptable tr.done td { color: var(--ink-soft); }
 .ptable tr.isnext td { background: var(--warn-bg); }
 
+/* 得獎名單 */
+#sec-winners { grid-column: 1 / -1; }
+.win-void { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; cursor: pointer; }
+.win-h { margin: 18px 0 4px; font-size: 16px; }
+.win-h small { font-weight: 400; color: var(--ink-soft); margin-left: 10px; }
+.win { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--soft); }
+.win-n { font-family: var(--f-num); color: var(--ink-soft); }
+.win-who { overflow-wrap: anywhere; }
+.win-who span { color: var(--ink-soft); }
+.win-who > b { font-size: 17px; margin-right: 4px; }
+.win-note { font-size: 14px; }
+.win.voided .win-who > b { text-decoration: line-through; color: var(--ink-soft); }
+.win .btn.sm { min-height: 40px; }
+.win-print { display: none; }
+
 /* 前台監看 */
 .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0 0 12px; }
 .kv dt { color: var(--ink-soft); }
@@ -259,4 +274,21 @@ dialog h3 { margin: 0 0 10px; font-size: 19px; }
   .search input { font-size: 18px; }
   #dlgBody .two { grid-template-columns: minmax(0, 1fr); }
   .toasts { right: 16px; bottom: 16px; }
+}
+
+/* 列印：後台只印得獎名單 */
+@media print {
+  body.admin { background: #fff; }
+  body.admin > *:not(.win-print) { display: none !important; }
+  .win-print { display: block; color: #000; font-size: 11pt; }
+  .win-print h1 { font-size: 20pt; margin: 0; text-align: center; }
+  .win-print p { text-align: center; margin: 2mm 0 4mm; }
+  .win-print table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-bottom: 6mm; }
+  .win-print caption { text-align: left; font-weight: 700; font-size: 13pt; padding: 1mm 0; break-after: avoid; }
+  .win-print small { font-weight: 400; font-size: 10pt; }
+  .win-print th, .win-print td { border: 1px solid #888; padding: 1.8mm 2mm; text-align: left; overflow-wrap: anywhere; }
+  .win-print th:nth-child(1) { width: 14mm; }
+  .win-print th:nth-child(3) { width: 26mm; }
+  .win-print th:nth-child(4) { width: 34mm; }
+  .win-print tr { break-inside: avoid; }
 }

@@ -18,6 +18,8 @@ function adminOps_() {
     nextPrize: adminNextPrize_,
     flow: adminFlow_,
     stage: adminStage_,
+    winners: adminWinners_,
+    winnerNote: adminWinnerNote_,
     check: () => dataCheck_(),
     advanced: adminAdvanced_,
   };
@@ -137,7 +139,7 @@ function guideOf_(s, undone) {
     g.undone = undone.map(x => x.sort + ' / ' + x.name);
   } else if (s.state === STATE.ENDED) {
     g.action = '';
-    g.note = '得獎名單請到 Sheet 整理與列印。';
+    g.note = '得獎名單可以在下面下載或列印。';
   }
   g.ready = !g.items.some(x => x.level === 'block');
   return g;
@@ -157,9 +159,9 @@ function lockPrecheck_() {
 
 function lockFix_(item) {
   if (item === '工號重複') return '到 Sheet「人員」分頁找出這幾列，修正打錯的工號，或把多出來的那一列登錄狀態改成「移除」';
-  if (item === '獎項資料有誤') return '到 Sheet「獎項」分頁修正';
-  if (item === '獎項分頁沒有任何獎項') return '到 Sheet「獎項」分頁填寫獎項';
-  if (item.indexOf('獎項總份數超過') === 0) return '到 Sheet「獎項」分頁減少數量，或幫漏報到的人補報到';
+  if (item === '獎項資料有誤') return '到「活動準備 › 獎項」修正；已截止報到的話，要先重新開放報到';
+  if (item === '獎項分頁沒有任何獎項') return '到「活動準備 › 獎項」填寫；已截止報到的話，要先重新開放報到';
+  if (item.indexOf('獎項總份數超過') === 0) return '到「活動準備 › 獎項」減少數量（已截止報到的話，要先重新開放報到），或幫漏報到的人補報到';
   return '詳細內容在「資料檢查結果」，請找系統管理者';
 }
 
@@ -175,6 +177,45 @@ function winnerCounts_() {
     out[k] = (out[k] || 0) + 1;
   });
   return out;
+}
+
+// ── 得獎名單 ─────────────────────────────────────────
+
+// 依獎項排序，作廢的排在各獎項最後；只讀取，不動 Sheet 上的順序
+function adminWinners_() {
+  const sh = sheet_(SHEET.WINNERS);
+  const last = sh.getLastRow();
+  const desc = {};
+  sortedPrizes_().forEach(x => { desc[x.sort] = x.desc; });
+  const rows = last < 2 ? [] : sh.getRange(2, 1, last - 1, WINNER_HEADERS.length).getDisplayValues().map((r, i) => ({
+    row: i + 2, time: r[WC.TIME - 1], sort: r[WC.SORT - 1], prize: r[WC.PRIZE - 1], desc: desc[r[WC.SORT - 1]] || '', seq: r[WC.SEQ - 1],
+    unit: r[WC.UNIT - 1], id: r[WC.ID - 1], name: r[WC.NAME - 1], voided: r[WC.STATUS - 1] === '作廢', note: r[WC.NOTE - 1],
+  })).filter(x => x.prize || x.id);
+  const num = (v, none) => (v === '' || isNaN(Number(v)) ? none : Number(v));
+  rows.sort((a, b) => num(a.sort, 9999) - num(b.sort, 9999) || (a.voided ? 1 : 0) - (b.voided ? 1 : 0) || num(a.seq, 0) - num(b.seq, 0));
+  return { ok: true, winners: rows };
+}
+
+// row 要跟工號、獎項、序號都對得上才寫，避免寫到別人
+function adminWinnerNote_(p) {
+  const note = prepText_(p.note, 100);
+  if (prepHasFormula_([note])) return { ok: false, message: '備註不能用等號開頭。' };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    const sh = sheet_(SHEET.WINNERS);
+    const row = Number(p.row) || 0;
+    const r = row >= 2 && row <= sh.getLastRow() ? sh.getRange(row, 1, 1, WINNER_HEADERS.length).getDisplayValues()[0] : null;
+    if (!r || r[WC.ID - 1] !== String(p.id) || r[WC.PRIZE - 1] !== String(p.prize) || r[WC.SEQ - 1] !== String(p.seq)) {
+      return { ok: false, code: 'stale', message: '得獎名單剛剛有變動，請按「更新」後再試一次。' };
+    }
+    sh.getRange(row, WC.NOTE).setNumberFormat('@').setValue(note);
+    SpreadsheetApp.flush();
+    log_('得獎名單備註', true, null, r[WC.PRIZE - 1] + ' ' + r[WC.ID - 1]);
+    return { ok: true, message: '已儲存備註。' };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ── 人員 ────────────────────────────────────────────
