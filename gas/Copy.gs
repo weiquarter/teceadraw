@@ -64,7 +64,7 @@ function resetCopy_(clearAll) {
     // 避免跟原本那份放在同一個資料夾時，用到同名的素材與備份
     sysSet_('獨立資料夾', '是');
     const props = PropertiesService.getScriptProperties();
-    ['STAGE_KEY', 'ADMIN_KEY', 'PREP_KEY'].forEach(k => props.deleteProperty(k));
+    ['STAGE_KEY', 'ADMIN_KEY'].forEach(k => props.deleteProperty(k));
     SpreadsheetApp.flush();
     sysSet_('試算表ID', SpreadsheetApp.getActive().getId());
     invalidateConfig_();

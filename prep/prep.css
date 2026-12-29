@@ -124,7 +124,8 @@ label.check { flex-wrap: nowrap; cursor: pointer; }
 .seg input { position: absolute; opacity: 0; }
 .seg span { display: block; padding: 9px 14px; white-space: nowrap; }
 .seg input:checked + span { background: var(--primary); font-weight: 700; }
-.add-prize { width: 100%; margin-top: 12px; min-height: 54px; }
+.v-prizes > .row-btns .btn { min-height: 54px; margin-top: 12px; }
+.add-prize { flex: 1; }
 
 /* 畫面圖片 */
 .imgs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }

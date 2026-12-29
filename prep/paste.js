@@ -1,4 +1,4 @@
-// 解析從 Excel 或試算表貼上的名單：拆欄、猜欄位、逐列檢查。只做計算，不碰畫面。
+// 解析從 Excel 或試算表貼上的名單與獎項：拆欄、猜欄位、逐列檢查。只做計算，不碰畫面。
 const PASTE = (() => {
 'use strict';
 
@@ -114,6 +114,66 @@ function check(rows, opts) {
   return people;
 }
 
-return { FIELDS, normId, parse, guess, check, shortIds };
+// ── 獎項 ────────────────────────────────────────────
+
+const PRIZE_FIELDS = [['name', '獎項名稱'], ['qty', '數量'], ['desc', '說明'], ['mode', '抽法']];
+const PRIZE_HEAD = [
+  ['desc', /說明|內容|備註|描述/], ['qty', /數量|名額|份數|人數|數目/], ['mode', /抽法|方式/],
+  ['name', /獎項|獎別|名稱|品名/], ['desc', /獎品|品項/], ['name', /獎品|品項/],
+];
+
+// 「3」「３名」「共 3 份」都算 3；看不懂回傳 0
+function qtyOf(v) {
+  const m = String(v || '').normalize('NFKC').replace(/,/g, '').match(/^\D{0,3}?(-?\d+(?:\.\d+)?)\D{0,3}$/);
+  return m ? Number(m[1]) : 0;
+}
+
+function modeOf(v, blankAs) {
+  if (!v) return blankAs;
+  if (/逐|一位|單/.test(v)) return '逐個抽出';
+  if (/一次|全部|同時/.test(v)) return '一次抽完';
+  return '';
+}
+
+function guessPrizes(rows) {
+  const map = Array(rows.length ? rows[0].length : 0).fill('');
+  const take = (i, f) => { if (i >= 0 && !map[i] && map.indexOf(f) < 0) map[i] = f; };
+  PRIZE_HEAD.forEach(h => take((rows[0] || []).findIndex((v, i) => !map[i] && h[1].test(v) && !qtyOf(v)), h[0]));
+  // 只有「獎品」一欄時，它就是獎項名稱
+  if (map.indexOf('name') < 0 && map.indexOf('desc') >= 0) map[map.indexOf('desc')] = 'name';
+  if (map.indexOf('qty') >= 0) return { header: true, map };
+
+  map.fill('');
+  const cols = map.map((_, i) => i);
+  const all = (i, fn) => { const c = rows.map(r => r[i]).filter(Boolean); return c.length > 0 && c.filter(fn).length / c.length >= 0.8; };
+  // 數字欄有好幾個時，前面的多半是序號
+  take(cols.filter(i => all(i, v => qtyOf(v) > 0)).pop(), 'qty');
+  take(cols.find(i => !map[i] && all(i, v => modeOf(v, ''))), 'mode');
+  const text = cols.filter(i => !map[i] && !all(i, v => qtyOf(v) > 0) && rows.some(r => r[i]));
+  take(text[0], 'name');
+  take(text[1], 'desc');
+  return { header: false, map };
+}
+
+// opts：header、map、blankMode
+function checkPrizes(rows, opts) {
+  const get = (r, f) => { const i = opts.map.indexOf(f); return i < 0 ? '' : r[i]; };
+  return rows.slice(opts.header ? 1 : 0).map((r, i) => {
+    const rawMode = get(r, 'mode');
+    const p = {
+      line: i + 1 + (opts.header ? 1 : 0), name: get(r, 'name').slice(0, 100), desc: get(r, 'desc').slice(0, 300),
+      qty: qtyOf(get(r, 'qty')), mode: modeOf(rawMode, opts.blankMode), rawMode, errors: [],
+    };
+    if (!p.name) p.errors.push('沒有獎項名稱');
+    else if (/^(合計|總計|小計|共計)/.test(p.name)) p.errors.push('這是合計，不是獎項');
+    if (!get(r, 'qty')) p.errors.push('沒有數量');
+    else if (!(p.qty >= 1 && p.qty <= 2000 && Math.floor(p.qty) === p.qty)) p.errors.push('數量看不懂「' + get(r, 'qty') + '」');
+    if (!p.mode) p.errors.push('抽法看不懂「' + rawMode + '」');
+    if (/^[=＝]/.test(p.name) || /^[=＝]/.test(p.desc)) p.errors.push('內容用等號開頭');
+    return p;
+  });
+}
+
+return { FIELDS, PRIZE_FIELDS, normId, parse, guess, check, shortIds, guessPrizes, checkPrizes };
 })();
 if (typeof module !== 'undefined') module.exports = PASTE;

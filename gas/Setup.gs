@@ -390,7 +390,6 @@ function menuLinks() {
   t.checkinUrl = links.checkin;
   t.stageUrl = links.stage;
   t.adminUrl = links.admin;
-  t.prepUrl = pagesBase_() + '/prep/?e=' + encodeURIComponent(id) + '&k=' + encodeURIComponent(prepKey_());
   t.title = String(readKeyValue_(SHEET.SETTINGS)['活動名稱'] || '');
   const chk = checkDeployment_(id);
   t.warning = chk.ok ? (chk.warn || '') : '⚠️ ' + chk.message + '\n連結可能無法使用，請先重新執行「活動前 › 初始化」。';
@@ -532,21 +531,11 @@ function menuRegenStageKey() {
 
 function menuRegenAdminKey() {
   const ui = SpreadsheetApp.getUi();
-  const r = ui.alert('重新產生後台連結？', '舊的後台連結會立刻失效，正在用後台網頁的人要改開新連結。', ui.ButtonSet.YES_NO);
+  const r = ui.alert('重新產生後台連結？', '舊的後台連結會立刻失效，正在準備資料或控制流程的人要改開新連結。', ui.ButtonSet.YES_NO);
   if (r !== ui.Button.YES) return;
   PropertiesService.getScriptProperties().deleteProperty('ADMIN_KEY');
   adminKey_();
   log_('重新產生後台連結', true, null, '');
-  menuLinks();
-}
-
-function menuRegenPrepKey() {
-  const ui = SpreadsheetApp.getUi();
-  const r = ui.alert('重新產生活動準備連結？', '舊的活動準備連結會立刻失效，正在準備資料的人要改開新連結。', ui.ButtonSet.YES_NO);
-  if (r !== ui.Button.YES) return;
-  PropertiesService.getScriptProperties().deleteProperty('PREP_KEY');
-  prepKey_();
-  log_('重新產生活動準備連結', true, null, '');
   menuLinks();
 }
 

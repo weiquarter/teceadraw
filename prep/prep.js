@@ -3,7 +3,9 @@
 'use strict';
 
 const REQUIRED_BUILD = 18;
+const TABS_BUILD = 20;
 const PAGE_SIZE = 50;
+const MAX_PRIZES = 200;
 const MODES = [['一次抽完', '所有名字一起停下'], ['逐個抽出', '一位一位抽，適合大獎']];
 const MODE_NAMES = MODES.map(m => m[0]);
 const PALETTES = {
@@ -43,6 +45,7 @@ let step = 'info';
 let info = {};              // 活動資訊的草稿
 let prizes = [];            // 獎項的草稿
 let paste = null;           // 貼上名單的預覽
+let prizePaste = null;      // 貼上獎項的預覽
 let peopleView = { q: '', page: 0, only: '', rows: null };
 let links = null;
 let checked = false;        // 這次打開網頁後，資料改完有沒有重新檢查過
@@ -60,7 +63,7 @@ async function call(op, data, timeoutMs) {
       body: JSON.stringify(Object.assign({ a: 'prep', op, k: key, who: localStorage.getItem(WHO_KEY) || '' }, data || {})),
     });
     const r = await res.json();
-    if (r && r.code === 'badKey') { block('活動準備連結已失效。\n請向系統管理者索取新的連結（Sheet「摸彩系統 › 活動前 › 產生連結」）。'); throw new Error('blocked'); }
+    if (r && r.code === 'badKey') { block('連結已失效。活動準備和後台現在共用同一條連結，\n請向系統管理者索取新的後台連結（Sheet「摸彩系統 › 活動前 › 產生連結」）。'); throw new Error('blocked'); }
     if (r && r.code === 'badAction' && op === 'load') { block('後台程式版本太舊，還沒有活動準備網頁的功能。\n請系統管理者到 Apps Script「管理部署作業」編輯現有部署、版本選最新。'); throw new Error('blocked'); }
     return r;
   } finally {
@@ -162,6 +165,7 @@ async function load() {
     info = clone(D.settings);
     prizes = clone(D.prizes);
     paste = null;
+    prizePaste = null;
     links = null;
     checked = false;
     $('loading').hidden = true;
@@ -181,7 +185,7 @@ async function load() {
 function locked(what) {
   const ok = { people: ['準備中'], prizes: ['準備中', '報到中'], info: ['準備中', '報到中', '已截止'] }[what];
   if (ok.indexOf(D.state) >= 0) return '';
-  if (what === 'people' && D.state === '報到中') return '報到已經開始，名單不能整批改。要新增或移除人員，請用後台網頁的「人員」。';
+  if (what === 'people' && D.state === '報到中') return '報到已經開始，名單不能整批改。要新增或移除人員，請到最上面的「活動當天」用「人員」處理。';
   return '目前是「' + D.state + '」，這裡只能看，不能改。如果這是彩排，請到「彩排」清除資料，就會回到準備中。';
 }
 const lockOf = s => (s === 'info' || s === 'images' ? locked('info') : s === 'people' || s === 'prizes' ? locked(s) : '');
@@ -250,7 +254,15 @@ function go(s) {
   window.scrollTo(0, 0);
 }
 
+// 兩個頁面共用同一把金鑰；部署版本夠新才顯示分頁
+function renderTabs(build) {
+  $('tabs').hidden = !(build >= TABS_BUILD);
+  $('tabPrep').href = '../prep/' + location.search;
+  $('tabAdmin').href = '../admin/' + location.search;
+}
+
 function render() {
+  renderTabs(D.build);
   $('title').textContent = D.settings['活動名稱'] || '（未設定活動名稱）';
   $('stateChip').hidden = false;
   $('stateChip').textContent = '目前：' + D.state;
@@ -279,7 +291,7 @@ function renderNav() {
 }
 
 function renderSaveBar() {
-  const on = dirtyOf(step);
+  const on = dirtyOf(step) && !(step === 'prizes' && prizePaste);
   $('saveBar').hidden = !on;
   document.body.classList.toggle('has-save', on);
   if (!on) return;
@@ -566,13 +578,74 @@ async function needClear(message) {
 // ── 3 獎項 ──────────────────────────────────────────
 
 function viewPrizes() {
+  if (prizePaste) return viewPrizePaste();
   const eligible = activePeople().filter(p => p.eligible === '是').length;
   const total = prizes.reduce((a, p) => a + (Number(p.qty) || 0), 0);
   const over = eligible && total > eligible;
   return '<h2>獎項</h2><p class="lead">由上往下抽，大獎通常放最後。共 <b id="ptotal">' + total + '</b> 份。</p>' +
     '<p class="note" id="pover"' + (over ? '' : ' hidden') + '>獎項總份數比可以抽獎的人（' + eligible + ' 人）還多，請減少數量或確認名單。</p>' +
     '<div class="prizes">' + prizes.map(prizeCard).join('') + '</div>' +
-    '<button type="button" class="btn add-prize" data-do="addPrize">＋ 新增獎項</button>';
+    '<div class="row-btns"><button type="button" class="btn' + (prizes.length ? '' : ' primary') + '" data-do="prizePaste">從 Excel 貼上獎項</button><button type="button" class="btn add-prize" data-do="addPrize">＋ 新增一個獎項</button></div>';
+}
+
+// ── 貼上獎項 ─────────────────────────────────────────
+
+function viewPrizePaste() {
+  if (!prizePaste.rows) {
+    return '<h2>從 Excel 貼上獎項</h2><ol class="how"><li>在 Excel 選取獎項，連標題那一列一起選，按 Ctrl + C</li><li>點下面的框框，按 Ctrl + V</li></ol>' +
+      '<textarea id="prizeBox" rows="8" placeholder="貼在這裡" aria-label="貼上獎項"></textarea>' +
+      '<p class="muted">要有獎項名稱、數量兩欄，說明和抽法可以不填，順序不拘。照片匯入後再一個一個放。</p>' +
+      '<div class="row-btns"><button type="button" class="btn" data-do="prizePasteCancel">取消</button></div>';
+  }
+  const P = prizePaste;
+  const need = [['name', '獎項名稱'], ['qty', '數量']].filter(f => P.map.indexOf(f[0]) < 0).map(f => f[1]);
+  const list = PASTE.checkPrizes(P.rows, P);
+  P.good = list.filter(p => !p.errors.length);
+  P.bad = list.filter(p => p.errors.length);
+  const blanks = list.filter(p => !p.rawMode).length;
+  const big = P.good.filter(p => p.qty > 10).length;
+  const cols = P.map.map((f, i) => '<th><select data-col="' + i + '" class="' + (f ? '' : 'skip') + '" aria-label="第 ' + (i + 1) + ' 欄是什麼"><option value="">不匯入</option>' +
+    PASTE.PRIZE_FIELDS.map(x => '<option value="' + x[0] + '"' + (x[0] === f ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></th>').join('');
+  const body = P.bad.concat(P.good).map(p => '<tr class="' + (p.errors.length ? 'bad' : '') + '"><td class="nowrap">' + (p.errors.length ? '<span class="why">' + esc(p.errors.join('；')) + '</span>' : need.length ? '' : '可以匯入') + '</td>' +
+    P.map.map((f, i) => '<td class="' + (f ? '' : 'skip') + '">' + esc(P.rows[p.line - 1][i]) + '</td>').join('') + '</tr>').join('');
+  return '<h2>確認獎項</h2>' +
+    (need.length ? '<p class="note">還不知道哪一欄是「' + need.join('」「') + '」。請在表格最上面一排選好。</p>'
+      : '<p class="lead"><b>' + P.good.length + ' 個獎項可以匯入，共 ' + P.good.reduce((a, p) => a + p.qty, 0) + ' 份</b>' + (P.bad.length ? '，<b class="bad-t">' + P.bad.length + ' 列有問題</b>（會跳過，列在最前面）' : '') + '</p>') +
+    '<div class="opts">' +
+    (big ? '<p class="note">有 ' + big + ' 個獎項超過 10 份，會自動拆成幾組，每組最多 10 份。</p>' : '') +
+    (blanks ? '<div class="check"><span>沒寫抽法的 ' + blanks + ' 個獎項，當作：</span>' + MODES.map(m => '<label><input type="radio" name="blankMode" data-opt="blankMode" value="' + m[0] + '"' + (P.blankMode === m[0] ? ' checked' : '') + '> ' + m[0] + '</label>').join('') + '</div>' : '') +
+    '<label class="check"><input type="checkbox" data-opt="reverse"' + (P.reverse ? ' checked' : '') + '><span>Excel 最上面是最大獎，匯入時順序倒過來（系統由上往下抽，大獎放最後）</span></label>' +
+    '<label class="check"><input type="checkbox" data-opt="header"' + (P.header ? ' checked' : '') + '><span>第一列是欄位名稱，不是獎項</span></label>' +
+    (prizes.length ? '<div class="modes"><label class="rcard"><input type="radio" name="mode" data-opt="mode" value="append"' + (P.mode === 'append' ? ' checked' : '') + '><b>加在現在的獎項後面</b><small>現在的 ' + prizes.length + ' 個獎項不動</small></label>' +
+      '<label class="rcard"><input type="radio" name="mode" data-opt="mode" value="replace"' + (P.mode === 'replace' ? ' checked' : '') + '><b>整份換掉</b><small>現在的 ' + prizes.length + ' 個獎項會被取代，名稱相同的會保留照片</small></label></div>' : '') +
+    '</div><div class="table-wrap"><table class="ptable paste"><thead><tr><th>結果</th>' + cols + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
+    '<div class="row-btns"><button type="button" class="btn" data-do="prizePasteCancel">取消</button><button type="button" class="btn" data-do="prizePaste">重新貼上</button>' +
+    '<button type="button" class="btn primary" data-do="prizeImport"' + (need.length || !P.good.length ? ' disabled' : '') + '>放進獎項' + (need.length ? '' : '（' + P.good.length + ' 個）') + '</button></div>';
+}
+
+function takePrizePaste(text) {
+  const rows = PASTE.parse(text);
+  if (!rows.length) return;
+  if (rows[0].length < 2) { dialog({ title: '欄位不夠', text: '貼上的內容只有 1 欄。至少要有獎項名稱、數量兩欄，請回 Excel 重新選取再複製。' }); $('prizeBox').value = ''; return; }
+  const g = PASTE.guessPrizes(rows);
+  prizePaste = { rows, header: g.header, map: g.map, blankMode: '一次抽完', reverse: false, mode: 'append' };
+  render();
+}
+
+// 只放進草稿，按「儲存」才寫進 Sheet
+async function importPrizes() {
+  const P = prizePaste;
+  if (P.bad.length && !(await confirmBox('有 ' + P.bad.length + ' 列會跳過', P.bad.slice(0, 5).map(p => '・' + (p.name || '第 ' + p.line + ' 列') + '：' + p.errors.join('；')).join('\n') + (P.bad.length > 5 ? '\n・還有 ' + (P.bad.length - 5) + ' 列' : ''), '放進 ' + P.good.length + ' 個獎項'))) return;
+  const photo = {};
+  if (P.mode === 'replace') prizes.forEach(p => { if (p.photo && !photo[p.name]) photo[p.name] = p.photo; });
+  const add = [];
+  (P.reverse ? P.good.slice().reverse() : P.good).forEach(p => add.push(...splitPrize({ name: p.name, desc: p.desc, qty: p.qty, photo: photo[p.name] || '', mode: p.mode })));
+  const next = P.mode === 'replace' ? add : prizes.concat(add);
+  if (next.length > MAX_PRIZES) { dialog({ title: '獎項太多', text: '拆組後會有 ' + next.length + ' 個獎項，最多 ' + MAX_PRIZES + ' 個。' }); return; }
+  prizes = next;
+  prizePaste = null;
+  render();
+  toast('已放進 ' + add.length + ' 個獎項，看過沒問題再按「儲存」。');
 }
 
 function prizeCard(p, i) {
@@ -588,6 +661,13 @@ function prizeCard(p, i) {
     '<div class="field"><span>抽法</span><div class="seg">' + MODES.map(m => '<label title="' + m[1] + '"><input type="radio" name="mode' + i + '" data-p="mode" value="' + m[0] + '"' + (p.mode === m[0] ? ' checked' : '') + '><span>' + m[0] + '</span></label>').join('') + '</div></div>' +
     '<button type="button" class="btn sm danger" data-do="delPrize">刪除</button></div>' +
     '<p class="why" data-err>' + esc(err) + '</p>' + splitButton(p) + '</div></article>';
+}
+
+// 一組最多 10 份，超過的拆成幾組
+function splitPrize(p) {
+  const parts = [];
+  for (let left = p.qty; left > 0; left -= 10) parts.push(Object.assign({}, p, { qty: Math.min(10, left) }));
+  return parts;
 }
 
 const splitButton = p => '<button type="button" class="btn sm" data-do="split"' + (p.qty > 10 && Math.floor(p.qty) === p.qty && p.qty <= 200 ? '' : ' hidden') + '>自動拆成 ' + Math.ceil((p.qty || 0) / 10) + ' 組</button>';
@@ -656,10 +736,7 @@ async function prizeAct(btn, what, i) {
     if ((prizes[i].name || prizes[i].desc) && !(await confirmBox('刪除「' + (prizes[i].name || '未命名') + '」？', '按「儲存」之後才會真的刪掉。', '刪除', true))) return;
     prizes.splice(i, 1);
   } else if (what === 'split') {
-    const p = prizes[i];
-    const parts = [];
-    for (let left = p.qty; left > 0; left -= 10) parts.push(Object.assign({}, p, { qty: Math.min(10, left) }));
-    prizes.splice(i, 1, ...parts);
+    prizes.splice(i, 1, ...splitPrize(prizes[i]));
   } else if (what === 'noPhoto') prizes[i].photo = '';
   else if (what === 'photo') {
     const p = prizes[i];
@@ -746,6 +823,7 @@ async function runCheck(btn) {
 function gotoFix(n) {
   const r = D.checks.rows.filter(x => x[0] === '錯誤' || x[0] === '提醒')[n];
   const to = fixStep(r[1]);
+  if (to === 'prizes') prizePaste = null;
   if (to === 'people') {
     const nums = [];
     (r[2].match(/第 [\d、 ]+ 列/g) || []).forEach(m => m.replace(/\d+/g, d => nums.push(Number(d))));
@@ -766,7 +844,7 @@ function viewLinks() {
   return '<h2>連結與 QR code</h2><div class="qr-card"><img id="qr" alt="報到 QR code"><div><b>員工報到 QR code</b><p>印出來放在入口桌上，員工用手機掃了就能報到。</p>' +
     '<div class="row-btns"><button type="button" class="btn primary" data-do="print">列印海報</button><a class="btn" id="qrDl" download="報到QRcode.png">下載圖片</a><button type="button" class="btn" data-do="copy" data-k="checkin">複製連結</button></div></div></div>' +
     '<div class="links">' + card('stage', '抽獎畫面', '在接投影機的電腦打開，只傳給操作抽獎的人。', '拿到連結的人就能抽獎，不要貼到群組。') +
-    card('admin', '活動當天後台', '當天控制報到和流程，只傳給當天的後台操作員。', '拿到連結的人看得到員工姓名，不要貼到群組。') + '</div>';
+    card('admin', '後台', '就是這個網頁。傳給一起準備資料，或當天控制報到和流程的人。', '拿到連結的人看得到完整名單，也能清除資料，不要貼到群組。') + '</div>';
 }
 
 async function loadLinks() {
@@ -883,6 +961,7 @@ const VIEWS = { info: viewInfo, people: viewPeople, prizes: viewPrizes, images: 
 const AFTER = {
   info: drawPreview,
   people: () => { if (paste && !paste.rows) $('pasteBox').focus(); else drawPeople(); },
+  prizes: () => { if (prizePaste && !prizePaste.rows && !lockOf('prizes')) $('prizeBox').focus(); },
   links: loadLinks,
   rehearse: loadLinks,
 };
@@ -895,6 +974,9 @@ function onDo(b) {
   switch (w) {
     case 'paste': case 'pasteAgain': paste = { rows: null }; return render();
     case 'pasteCancel': paste = null; return render();
+    case 'prizePaste': prizePaste = { rows: null }; return render();
+    case 'prizePasteCancel': prizePaste = null; return render();
+    case 'prizeImport': return importPrizes();
     case 'import': return importPeople(b);
     case 'addPerson': return editPerson(b, null);
     case 'editPerson': return editPerson(b, person);
@@ -926,18 +1008,20 @@ function onInput(e) {
   }
   if (t.id === 'pq') { peopleView.q = t.value; peopleView.page = 0; drawPeople(); }
   if (t.id === 'pasteBox') takePaste(t.value);
+  if (t.id === 'prizeBox') takePrizePaste(t.value);
 }
 
 function onChange(e) {
   const t = e.target;
   if (t.id === 'ponly') { peopleView.only = t.value; peopleView.page = 0; drawPeople(); return; }
   if (t.dataset.toggle) { toggleSetting(t); return; }
+  const P = step === 'prizes' ? prizePaste : paste;
   if (t.dataset.col) {
-    paste.map = paste.map.map(f => (f === t.value ? '' : f));
-    paste.map[Number(t.dataset.col)] = t.value;
+    P.map = P.map.map(f => (f === t.value ? '' : f));
+    P.map[Number(t.dataset.col)] = t.value;
     render();
   } else if (t.dataset.opt) {
-    paste[t.dataset.opt] = t.type === 'checkbox' ? t.checked : t.value;
+    P[t.dataset.opt] = t.type === 'checkbox' ? t.checked : t.value;
     render();
   }
 }
@@ -967,7 +1051,7 @@ function bind() {
 
 async function start() {
   if (!/^[\w-]{20,}$/.test(deployId) || !/^\w{16,}$/.test(key)) {
-    block('連結不完整。請向系統管理者索取完整的活動準備連結。');
+    block('連結不完整。請向系統管理者索取完整的後台連結。');
     return;
   }
   bind();

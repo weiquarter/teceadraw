@@ -15,6 +15,10 @@
 <header class="top">
   <div class="brand">
     <span class="tag">摸彩系統 後台</span>
+    <nav class="tabs" id="tabs" aria-label="切換頁面" hidden>
+      <a id="tabPrep">活動準備</a>
+      <a id="tabAdmin" aria-current="page">活動當天</a>
+    </nav>
     <h1 id="title">載入中…</h1>
   </div>
   <div class="top-right">
@@ -98,7 +102,7 @@
           </label>
           <p class="muted small">前台回到主頁時生效。</p>
         </div>
-        <p class="muted small" id="prizeNote">新增獎項、改數量或名稱，請到 Sheet「獎項」分頁（截止報到前）。</p>
+        <p class="muted small" id="prizeNote">新增獎項、改數量或名稱，請到最上面的「活動準備」（截止報到前）。</p>
         <div class="table-wrap">
           <table class="ptable">
             <thead><tr><th>排序</th><th>獎項</th><th>數量</th><th>抽法</th><th>狀態</th></tr></thead>

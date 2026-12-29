@@ -5,6 +5,7 @@
 const POLL_MS = 4000;
 const STALE_SEC = 15;
 const REQUIRED_BUILD = 15;
+const TABS_BUILD = 20;
 const STATES = ['準備中', '報到中', '已截止', '已鎖定', '抽獎中', '已結束'];
 
 // 各階段的說明：是什麼、員工看到什麼、前台看到什麼、你現在要做什麼
@@ -70,7 +71,7 @@ async function call(op, data, timeoutMs) {
       headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctrl.signal,
     });
     const r = await res.json();
-    if (r && r.code === 'badKey') { block('後台連結已失效。\n請向系統管理者索取新的後台專屬連結（Sheet「摸彩系統 › 活動前 › 產生連結」）。'); throw new Error('badKey'); }
+    if (r && r.code === 'badKey') { block('後台連結已失效。\n請向系統管理者索取新的後台連結（Sheet「摸彩系統 › 活動前 › 產生連結」）。'); throw new Error('badKey'); }
     if (r && r.code === 'badAction' && op === 'status') { block('後台程式版本太舊，還沒有後台網頁的功能。\n請系統管理者到 Apps Script「管理部署作業」編輯現有部署、版本選最新。'); throw new Error('old'); }
     return r;
   } finally {
@@ -219,6 +220,7 @@ function render() {
   $('title').textContent = S.title || '（未設定活動名稱）';
   document.title = (S.title ? S.title + '｜' : '') + '摸彩系統 後台';
   if (S.sheetUrl) { $('sheetLink').href = S.sheetUrl; $('sheetLink').hidden = false; }
+  renderTabs(S.build);
   renderBuild();
   renderFlow();
   renderAlerts();
@@ -233,6 +235,13 @@ function render() {
   $('addPerson').disabled = !!pb;
   $('addPerson').title = pb;
   if (lastResults && lastResults.q === lastQuery) renderResults(lastResults);
+}
+
+// 兩個頁面共用同一把金鑰；部署版本夠新才顯示分頁
+function renderTabs(build) {
+  $('tabs').hidden = !(build >= TABS_BUILD);
+  $('tabPrep').href = '../prep/' + location.search;
+  $('tabAdmin').href = '../admin/' + location.search;
 }
 
 // 部署版本比網頁需要的舊：顯示提醒，新欄位不顯示，舊功能照常
@@ -654,7 +663,7 @@ function bind() {
 
 async function start() {
   if (!/^[\w-]{20,}$/.test(deployId) || !/^\w{16,}$/.test(key)) {
-    block('連結不完整。請從 Sheet「摸彩系統 › 活動前 › 產生連結」複製完整的後台專屬連結。');
+    block('連結不完整。請從 Sheet「摸彩系統 › 活動前 › 產生連結」複製完整的後台連結。');
     return;
   }
   bind();

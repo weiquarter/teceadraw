@@ -1,4 +1,4 @@
-/** 活動準備網頁 API：用準備金鑰驗證後，處理活動資訊、名單匯入與修改、獎項、圖片上傳、資料檢查、連結與彩排。 */
+/** 活動準備網頁 API：用後台金鑰驗證後，處理活動資訊、名單匯入與修改、獎項、圖片上傳、資料檢查、連結與彩排。 */
 
 const PREP_MAX_PEOPLE = 3000;
 const PREP_MAX_PRIZES = 200;
@@ -34,8 +34,8 @@ function prepOps_() {
 }
 
 function apiPrep_(p) {
-  const key = PropertiesService.getScriptProperties().getProperty('PREP_KEY');
-  if (!key || String(p.k || '') !== key) return { ok: false, code: 'badKey', message: '活動準備連結已失效，請向系統管理者索取新連結' };
+  const key = PropertiesService.getScriptProperties().getProperty('ADMIN_KEY');
+  if (!key || String(p.k || '') !== key) return { ok: false, code: 'badKey', message: '後台連結已失效，請向系統管理者索取新連結' };
   CALLER.web = true;
   CALLER.operator = String(p.who || '').trim().slice(0, 20) || '（未填名字）';
   const ops = prepOps_();
@@ -46,10 +46,6 @@ function apiPrep_(p) {
     log_('活動準備：' + p.op, false, null, '', '', err);
     return { ok: false, code: 'failed', message: '執行時發生錯誤：' + (err.message || err) };
   }
-}
-
-function prepKey_() {
-  return propKey_('PREP_KEY');
 }
 
 // ── 讀取 ────────────────────────────────────────────
