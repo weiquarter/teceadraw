@@ -185,7 +185,7 @@ async function load() {
 function locked(what) {
   const ok = { people: ['準備中'], prizes: ['準備中', '報到中'], info: ['準備中', '報到中', '已截止'] }[what];
   if (ok.indexOf(D.state) >= 0) return '';
-  if (what === 'people' && D.state === '報到中') return '報到已經開始，名單不能整批改。要新增或移除人員，請到最上面的「活動當天」用「人員」處理。';
+  if (what === 'people' && D.state === '報到中') return '報到已經開始，名單不能整批改。要新增或移除人員，請到最上面的「活動當天」用「人員」處理；要整批改，先在那裡按「退回準備中」。';
   return '目前是「' + D.state + '」，這裡只能看，不能改。如果這是彩排，請到「彩排」清除資料，就會回到準備中。';
 }
 const lockOf = s => (s === 'info' || s === 'images' ? locked('info') : s === 'people' || s === 'prizes' ? locked(s) : '');

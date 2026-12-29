@@ -354,6 +354,7 @@ function adminFlow_(p) {
     case 'start': return startCheckin_(!!p.confirm);
     case 'close': return closeCheckin_();
     case 'reopen': return reopenCheckin_();
+    case 'back': return backToPrep_();
     case 'lock': return lockPool_();
     case 'unlock': return unlockPool_();
     case 'end': return endEvent_();

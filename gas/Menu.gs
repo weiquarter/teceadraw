@@ -1,4 +1,4 @@
-/** 「摸彩系統」選單、編輯時清快取，以及「活動當天」的動作：開始／截止／重新開放報到、鎖定／解除、整理得獎名單、結束活動。邏輯函式回傳結果，選單與後台網頁共用。 */
+/** 「摸彩系統」選單、編輯時清快取，以及「活動當天」的動作：開始／退回準備中／截止／重新開放報到、鎖定／解除、整理得獎名單、結束活動。邏輯函式回傳結果，選單與後台網頁共用。 */
 
 function onOpen() {
   const ui = SpreadsheetApp.getUi();
@@ -9,6 +9,7 @@ function onOpen() {
       .addItem('資料檢查', 'menuDataCheck'))
     .addSubMenu(ui.createMenu('活動當天')
       .addItem('開始報到', 'menuStartCheckin')
+      .addItem('退回準備中', 'menuBackToPrep')
       .addItem('截止報到', 'menuCloseCheckin')
       .addItem('重新開放報到', 'menuReopenCheckin')
       .addItem('鎖定名單', 'menuLock')
@@ -88,7 +89,7 @@ function startCheckin_(keepLeftover) {
       return {
         ok: false, code: 'leftover', title: '偵測到之前留下的資料', leftover: left,
         message: leftoverText_(left) + (CALLER.web
-          ? '\n\n可以「保留並開始」，或請系統管理者在 Sheet 執行「進階 › 清除資料」後再按一次「開始報到」。'
+          ? '\n\n可以「保留並開始」，或先到「活動準備 › 彩排」按「清除資料」，再按一次「開始報到」。'
           : '要先清除嗎？'),
       };
     }
@@ -99,6 +100,33 @@ function startCheckin_(keepLeftover) {
   if (!t.ok) return t;
   rebuildMap_();
   return { ok: true, title: '已開始報到', message: '報到頁已開放。\n提醒：人員分頁不刪列、不排序，新增一律加在最下面。' };
+}
+
+// ── 退回準備中 ───────────────────────────────────────
+
+function menuBackToPrep() {
+  const ui = SpreadsheetApp.getUi();
+  const bad = stateError_(STATE.OPEN, '退回準備中');
+  if (bad) { showResult_(bad); return; }
+  const r = ui.alert('退回準備中？', '員工會暫時不能報到，掃 QR code 會看到「系統準備中」。已經報到的紀錄會保留。', ui.ButtonSet.OK_CANCEL);
+  if (r === ui.Button.OK) showResult_(backToPrep_());
+}
+
+// 太早開始報到時使用；已報到的紀錄保留
+function backToPrep_() {
+  const bad = stateError_(STATE.OPEN, '退回準備中');
+  if (bad) return bad;
+  const t = transition_(STATE.OPEN, STATE.PREP, '退回準備中', () => {
+    // 先把還沒寫進 Sheet 的報到寫完，紀錄才不會漏
+    for (let i = 0; i < 10 && flushLocked_() > 0; i++) { /* 直到沒有待寫入 */ }
+    removeSystemProtections_();
+  });
+  if (!t.ok) return t;
+  const n = leftoverCounts_().checkins;
+  return {
+    ok: true, title: '已退回準備中',
+    message: '員工掃 QR code 會看到「系統準備中」。' + (n ? '\n已經報到的 ' + n + ' 人紀錄都還在。再按「開始報到」時選「保留並開始」，他們不用重新報到。' : ''),
+  };
 }
 
 // ── 截止報到 ─────────────────────────────────────────
