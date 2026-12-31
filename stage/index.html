@@ -431,7 +431,8 @@ function land(cell, person, redrawn) {
   void cell.offsetWidth;
   cell.classList.add('landed');
 }
-function stopRoll(cell, person, redrawn) {
+// quick：好幾格一起開獎時縮短減速，單獨一格維持原速
+function stopRoll(cell, person, redrawn, quick) {
   return new Promise(resolve => {
     const win = cell.querySelector('.win');
     const style = reelStyle();
@@ -441,7 +442,7 @@ function stopRoll(cell, person, redrawn) {
       clearInterval(cell._timer);
       const delays = [];
       let d = 50, t = 0;
-      while (t < 1900) { delays.push(d); t += d; d = Math.min(400, d * 1.16); }
+      while (t < (quick ? 1200 : 1900)) { delays.push(d); t += d; d = Math.min(400, d * 1.16); }
       let k = 0;
       const step = () => {
         if (k >= delays.length) { done(); return; }
@@ -458,12 +459,13 @@ function stopRoll(cell, person, redrawn) {
       const strip = win.querySelector('.strip');
       strip.style.transform = 'translateY(0)';
       void strip.offsetWidth;
-      strip.style.transition = 'transform 2500ms cubic-bezier(.15,.8,.3,1.06)';
+      const ms = quick ? 1300 : 2500;
+      strip.style.transition = `transform ${ms}ms cubic-bezier(.15,.8,.3,1.06)`;
       strip.style.transform = `translateY(${-count * h}px)`;
       let finished = false;
       const fin = () => { if (!finished) { finished = true; done(); } };
       strip.addEventListener('transitionend', fin, { once: true });
-      setTimeout(fin, 2700);
+      setTimeout(fin, ms + 200);
     } else {
       let flip = win.querySelector('.flip');
       if (!flip) {
@@ -499,8 +501,9 @@ async function stopWaiting(idx, list) {
   // 按下停止的瞬間決定結果、寫入本機並送出，之後的動畫只是呈現
   const winners = pick(list.length);
   winners.forEach((w, k) => record(Object.assign({ t: 'draw', p: idx, s: list[k], w: w.id }, redraws[k] ? { r: 1 } : {})));
+  const quick = list.length > 1;
   await busy(() => Promise.all(list.map((i, k) =>
-    sleep(k * 500).then(() => stopRoll(cells[i], winners[k], redraws[k])).then(updateProgress))));
+    sleep(k * 200).then(() => stopRoll(cells[i], winners[k], redraws[k], quick)).then(updateProgress))));
 }
 function startRedraw(idx, i) {
   if (!available().length) { notEnough(); return; }
